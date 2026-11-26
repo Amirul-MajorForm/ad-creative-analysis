@@ -72,13 +72,11 @@ if (process.env.DASHBOARD_PASSWORD) {
 }
 
 app.use(express.static(path.join(here, "..", "public")));
-if (DEMO) {
-  // Sample clip for demo video ads.
-  app.get("/demo/sample.mp4", async (_req, res) => {
-    const file = await makeDemoVideo();
-    file ? res.sendFile(file) : res.status(404).end();
-  });
-}
+// Sample clip for demo video ads (demo mode and the Demo client).
+app.get("/demo/sample.mp4", async (_req, res) => {
+  const file = await makeDemoVideo();
+  file ? res.sendFile(file) : res.status(404).end();
+});
 app.get("/vendor/marked.min.js", (_req, res) => res.sendFile(path.join(here, "..", "node_modules/marked/marked.min.js")));
 app.get("/vendor/purify.min.js", (_req, res) => res.sendFile(path.join(here, "..", "node_modules/dompurify/dist/purify.min.js")));
 

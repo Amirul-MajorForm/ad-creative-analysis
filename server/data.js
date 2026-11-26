@@ -5,7 +5,7 @@ import { fetchAccountsAds } from "./platforms.js";
 import { buildClients } from "./clients.js";
 import { getCached, setCached } from "./cache.js";
 import { GOALS, MARKET_CURRENCY, MIN_SPEND } from "./classify.js";
-import { DEMO_ACCOUNTS, DEMO_TMR_CLIENTS, demoAccountAds } from "./demo.js";
+import { DEMO_ACCOUNTS, DEMO_TMR_CLIENTS, DEMO_CLIENT_ACCOUNTS, demoAccountAds } from "./demo.js";
 
 export const DEMO = process.env.DEMO_MODE === "1" || !process.env.TMR_API_KEY;
 const tmr = DEMO ? null : new TmrClient({ apiKey: process.env.TMR_API_KEY, teamId: process.env.TMR_TEAM_ID });
@@ -38,7 +38,10 @@ export async function getClients({ refresh = false } = {}) {
       await setCached("tmr:accounts-clients", { accounts, tmrClients });
     }
   }
-  const value = await buildClients(accounts, tmrClients, { demo: DEMO });
+  // In live mode, a "Demo client" with sample data sits after the real ones
+  // (SHOW_DEMO_CLIENT=0 hides it).
+  const demoClient = !DEMO && process.env.SHOW_DEMO_CLIENT !== "0" ? DEMO_CLIENT_ACCOUNTS : null;
+  const value = await buildClients(accounts, tmrClients, { demo: DEMO, demoClient });
   clientsMemo = { at: Date.now(), value };
   return value;
 }
@@ -85,15 +88,18 @@ export async function getAccountsAds(accounts, range, { refresh = false, priorit
   }
   const byPlatform = new Map();
   for (const a of todo) {
-    if (!byPlatform.has(a.connectorId)) byPlatform.set(a.connectorId, []);
-    byPlatform.get(a.connectorId).push(a);
+    // Sample-data accounts are never mixed into a real TMR query.
+    const k = `${a.connectorId}${a.demo ? ":demo" : ""}`;
+    if (!byPlatform.has(k)) byPlatform.set(k, []);
+    byPlatform.get(k).push(a);
   }
-  for (const [connectorId, list] of byPlatform) {
+  for (const [k, list] of byPlatform) {
+    const connectorId = k.split(":")[0];
     for (let i = 0; i < list.length; i += BATCH) {
       const batch = list.slice(i, i + BATCH);
       onBatch(batch);
       try {
-        const map = DEMO
+        const map = DEMO || batch[0].demo
           ? new Map(batch.map((a) => [String(a.id), demoAccountAds(a, range)]))
           : await fetchAccountsAds(tmr, { connectorId, accounts: batch, dateRange: range, priority });
         for (const account of batch) {
@@ -181,7 +187,7 @@ async function buildHome(market, range, key, job) {
     const clients = await getClients();
     // Accounts named for this market, plus ones with no market in their name
     // (multi-market accounts whose campaigns may target it).
-    const accounts = clients.flatMap((c) =>
+    const accounts = clients.filter((c) => DEMO || !c.demo).flatMap((c) =>
       c.accounts.filter((a) => !a.markets.length || a.markets.includes(market)).map((a) => ({ ...a, clientName: c.name, clientId: c.id, accent: c.accent }))
     );
     job.total = accounts.length;
@@ -204,6 +210,6 @@ async function buildHome(market, range, key, job) {
 // Markets that appear across all clients' account names.
 export async function knownMarkets() {
   const clients = await getClients();
-  const set = new Set(clients.flatMap((c) => c.accounts.flatMap((a) => a.markets)));
+  const set = new Set(clients.filter((c) => DEMO || !c.demo).flatMap((c) => c.accounts.flatMap((a) => a.markets)));
   return [...set].sort();
 }

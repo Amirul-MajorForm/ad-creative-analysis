@@ -11,6 +11,11 @@ export const DEMO_ACCOUNTS = [
   { id: "act_3000000001", name: "Northwind MY", connectorId: "fads" },
   { id: "7000000000000000002", name: "Northwind Malaysia", connectorId: "ttads" },
 ];
+// The Demo client shown next to real clients in live mode: Brightleaf's
+// sample accounts (SG and MY, Meta and TikTok). Flagged so they are never
+// sent to Two Minute Reports.
+export const DEMO_CLIENT_ACCOUNTS = DEMO_ACCOUNTS.filter((a) => a.name.startsWith("Brightleaf")).map((a) => ({ ...a, demo: true }));
+
 // One client "set up in TMR", to show both grouping routes.
 export const DEMO_TMR_CLIENTS = [
   { id: "demo-harbour", name: "Harbour & Co", accounts: [{ id: "act_2000000001", connectorId: "fads" }] },

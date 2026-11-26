@@ -126,3 +126,5 @@ export const ACCENTS = [
   { name: "green", accent: "#059669", accentLight: "#d1fae5", accentDark: "#34d399", gradient: ["#059669", "#0d9488"], sidebar: "#0f2618" },
   { name: "blue", accent: "#2563eb", accentLight: "#dbeafe", accentDark: "#60a5fa", gradient: ["#2563eb", "#0891b2"], sidebar: "#0d1f35" },
 ];
+// MajorView's demo teal, used only for the Demo client.
+export const DEMO_ACCENT = { name: "teal", accent: "#0d9488", accentLight: "#ccfbf1", accentDark: "#2dd4bf", gradient: ["#0d9488", "#0891b2"], sidebar: "#0b2729" };

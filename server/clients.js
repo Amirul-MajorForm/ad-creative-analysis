@@ -14,7 +14,7 @@
 //    Leave "include" out or empty to show every client.
 import fs from "node:fs/promises";
 import path from "node:path";
-import { brandFromAccount, marketsIn, slug, ACCENTS } from "./classify.js";
+import { brandFromAccount, marketsIn, slug, ACCENTS, DEMO_ACCENT } from "./classify.js";
 import { fileURLToPath } from "node:url";
 import { PLATFORMS } from "./platforms.js";
 
@@ -49,7 +49,8 @@ export function included(name, include) {
 const shouting = (s) => (s.match(/[A-Z]/g) || []).length;
 
 // accounts: [{ id, name, connectorId }], tmrClients: [{ id, name, accounts: [...] }]
-export async function buildClients(accounts, tmrClients = [], { demo = false } = {}) {
+// demoClient: accounts for an extra "Demo client" with sample data (live mode).
+export async function buildClients(accounts, tmrClients = [], { demo = false, demoClient = null } = {}) {
   const overrides = await readOverrides();
   const hide = new Set(overrides.hide || []);
   const supported = accounts.filter((a) => PLATFORMS[a.connectorId] && !hide.has(`${a.connectorId}:${a.id}`));
@@ -80,7 +81,7 @@ export async function buildClients(accounts, tmrClients = [], { demo = false } =
     .filter((g) => g.keys.size && (demo || included(g.name, overrides.include)))
     .sort((a, b) => a.name.localeCompare(b.name));
   const used = new Set();
-  return list.map((g, i) => {
+  const real = list.map((g, i) => {
     let id = slug(g.name);
     while (used.has(id)) id += "-2";
     used.add(id);
@@ -93,4 +94,15 @@ export async function buildClients(accounts, tmrClients = [], { demo = false } =
       accounts: accts.map((a) => ({ id: a.id, name: a.name, connectorId: a.connectorId, markets: marketsIn(a.name) })),
     };
   });
+  if (!demoClient?.length) return real;
+  return [
+    ...real,
+    {
+      id: "demo",
+      name: "Demo client",
+      demo: true,
+      accent: DEMO_ACCENT,
+      accounts: demoClient.map((a) => ({ id: a.id, name: a.name, connectorId: a.connectorId, markets: marketsIn(a.name), demo: true })),
+    },
+  ];
 }
