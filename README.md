@@ -53,6 +53,11 @@ Read from your campaign naming convention, e.g. `MY_Meta_OATSIDE_Consideration_C
 
 - **Market:** the campaign's first part (`MY`; `HK+ID+MY+...` counts as Regional). If there isn't one, the account name is used.
 - **Goal metric:** the model token in the name: `CPA`/`CPL` → CPA, `ROAS`, `CPLV`, `CPC`, `CPV`, `CPM`. If there isn't one, the platform's campaign objective decides (awareness → CPM, traffic → CPLV, video views → CPV, sales and leads → CPA).
+- **Brand or E-commerce:** an ad is **E-commerce** when its account or campaign name names a marketplace (Shopee, Lazada, Tokopedia, Redmart, Amazon, Zalora, TikTok Shop), CPAS, e-commerce/ecom, DPA, a catalog or GMV, or when it runs a catalog sales objective. Everything else is **Brand**. The Creatives top bar (when a client has both) and the homepage have an All / Brand / E-commerce toggle. The word list is `ECOM_WORDS` in `server/classify.js`.
+
+### Phones
+
+The live app works on phones: the sidebar becomes a menu, the top bar's filters scroll sideways in one row, creatives show two to a row, ticked creatives get an action bar pinned to the bottom, and metric explanations open on tap.
 
 ### Clients
 

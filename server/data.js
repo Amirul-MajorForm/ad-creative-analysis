@@ -4,7 +4,7 @@ import { TmrClient } from "./tmr.js";
 import { fetchAccountsAds } from "./platforms.js";
 import { buildClients } from "./clients.js";
 import { getCached, setCached } from "./cache.js";
-import { GOALS, MARKET_CURRENCY, MIN_SPEND } from "./classify.js";
+import { GOALS, MARKET_CURRENCY, MIN_SPEND, campaignTypeFor } from "./classify.js";
 import { DEMO_ACCOUNTS, DEMO_TMR_CLIENTS, DEMO_CLIENT_ACCOUNTS, demoAccountAds } from "./demo.js";
 
 export const DEMO = process.env.DEMO_MODE === "1" || !process.env.TMR_API_KEY;
@@ -62,7 +62,9 @@ const adsKey = (account, range) => `ads:v3:${account.connectorId}:${account.id}:
 // before each TMR query.
 const inflight = new Map(); // adsKey -> Promise of { ads, fetchedAt } or { error }
 
-export async function getAccountsAds(accounts, range, { refresh = false, priority = "high", onAccount = () => {}, onBatch = () => {} } = {}) {
+export async function getAccountsAds(accounts, range, { refresh = false, priority = "high", onAccount: emit = () => {}, onBatch = () => {} } = {}) {
+  // Campaign type is worked out on the way out, so cached ads pick up rule changes.
+  const onAccount = (a, r) => emit(a, r.ads ? { ...r, ads: r.ads.map(withCampaignType) } : r);
   const todo = [];
   const waiting = [];
   for (const account of accounts) {
@@ -112,6 +114,10 @@ export async function getAccountsAds(accounts, range, { refresh = false, priorit
     }
   }
   await Promise.all(waiting);
+}
+
+function withCampaignType(ad) {
+  return { ...ad, campaignType: campaignTypeFor(ad.campaignName, ad.accountName, ad.objective) };
 }
 
 // Returns { ads, fetchedAt } for one account and date range.
@@ -169,20 +175,20 @@ export function rankAds(ads, market) {
 const homeJobs = new Map();
 
 // Returns { status: "ready", ... } or { status: "loading", done, total }.
-export async function getHome(market, range) {
-  const key = `home:v3:${market}:${range.startDate}:${range.endDate}`;
+export async function getHome(market, range, type = "") {
+  const key = `home:v4:${market}:${type || "all"}:${range.startDate}:${range.endDate}`;
   const cached = await getCached(key);
   if (cached) return { status: "ready", asOf: cached.savedAt, ...cached.value };
   let job = homeJobs.get(key);
   if (!job) {
     job = { done: 0, total: 0, error: null };
     homeJobs.set(key, job);
-    buildHome(market, range, key, job).finally(() => homeJobs.delete(key));
+    buildHome(market, range, key, job, type).finally(() => homeJobs.delete(key));
   }
   return { status: "loading", done: job.done, total: job.total };
 }
 
-async function buildHome(market, range, key, job) {
+async function buildHome(market, range, key, job, type) {
   try {
     const clients = await getClients();
     // Accounts named for this market, plus ones with no market in their name
@@ -200,7 +206,7 @@ async function buildHome(market, range, key, job) {
         job.done++;
       },
     });
-    const ranked = rankAds(all, market);
+    const ranked = rankAds(type ? all.filter((a) => a.campaignType === type) : all, market);
     await setCached(key, { ...ranked, accounts: accounts.length });
   } catch (err) {
     console.error("home:", err.message);

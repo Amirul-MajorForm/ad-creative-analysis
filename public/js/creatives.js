@@ -1,5 +1,5 @@
 // Creatives view: headline callouts, KPI tiles, gallery and table.
-import { $, esc, fmt, mval, api, videoTag, shortName, tipAttr, METRICS, GOAL_LABEL, MARKET_NAMES, lowerIsBetter, median, platformBadge, icon, load, save, DASH } from "./util.js";
+import { $, esc, fmt, mval, api, videoTag, shortName, tipAttr, METRICS, GOAL_LABEL, MARKET_NAMES, lowerIsBetter, median, platformBadge, icon, load, save, DASH, typeSeg } from "./util.js";
 import { roastPill } from "./roastview.js";
 import { onJobsChange, jobsList } from "./jobs.js";
 import { state, loadAds, loadTests, testMarkers, topbar, rangeControls, rangeFor, getRangeSel, setRangeSel, href } from "./core.js";
@@ -138,6 +138,7 @@ export function mount(root, signal, cl, params) {
   ui = {
     market: params.market || saved.market || null, // null: pick the biggest market
     platform: saved.platform || "",
+    ctype: saved.ctype || "",
     chip: "all",
     search: "",
     sort: saved.sort || "spend",
@@ -161,7 +162,7 @@ export function mount(root, signal, cl, params) {
   signal.addEventListener("abort", off);
   if (params.analysis) setTimeout(() => openAnalysis(client, () => current), 0);
 
-  const persist = () => save(`ui.${client.id}`, { market: ui.market, platform: ui.platform, sort: ui.sort, group: ui.group, view: ui.view });
+  const persist = () => save(`ui.${client.id}`, { market: ui.market, platform: ui.platform, ctype: ui.ctype, sort: ui.sort, group: ui.group, view: ui.view });
 
   root.addEventListener("click", (e) => {
     const t = e.target;
@@ -299,7 +300,9 @@ export function paint({ keepFocus } = {}) {
   const platforms = [...new Set(allAds.map((a) => a.platform))];
   if (ui.platform && allAds.length && !platforms.includes(ui.platform)) ui.platform = "";
 
-  const scoped = allAds.filter((a) => (!mk || a.market === mk) && (!ui.platform || a.platform === ui.platform));
+  const types = [...new Set(allAds.map((a) => a.campaignType).filter(Boolean))];
+  if (ui.ctype && allAds.length && !types.includes(ui.ctype)) ui.ctype = "";
+  const scoped = allAds.filter((a) => (!mk || a.market === mk) && (!ui.platform || a.platform === ui.platform) && (!ui.ctype || a.campaignType === ui.ctype));
   const creatives = buildCreatives(scoped, ui.group);
   const meds = analyse(creatives);
   for (const c of creatives) c.test = c.adKeys.map((k) => markers.get(k)).find(Boolean) || null;
@@ -356,8 +359,10 @@ export function paint({ keepFocus } = {}) {
         <button type="button" data-set="platform=" aria-pressed="${!ui.platform}">All</button>
         ${platforms.map((p) => `<button type="button" data-set="platform=${p}" aria-pressed="${ui.platform === p}">${p === "ttads" ? "TikTok" : "Meta"}</button>`).join("")}
       </div>` : ""}
-      ${rangeControls(sel, range)}
-      <button type="button" class="btn btn-primary" id="analyse" ${state.config.claudeEnabled ? "" : 'title="Set ANTHROPIC_API_KEY on the server to turn this on"'}>${icon.sparkle(15)} Claude analysis</button>
+      ${types.length > 1 ? typeSeg(ui.ctype, (v) => `data-set="ctype=${v}"`) : ""}
+      ${rangeControls(sel, range)}`,
+    actions: `
+      <button type="button" class="btn btn-primary" id="analyse" ${state.config.claudeEnabled ? "" : 'title="Set ANTHROPIC_API_KEY on the server to turn this on"'}>${icon.sparkle(15)} Claude<span class="hide-sm" style="margin-left:-2px">analysis</span></button>
       <button type="button" class="btn btn-icon" id="refresh" aria-label="Refresh data from Two Minute Reports" title="Refresh data">${icon.refresh()}</button>`,
   });
 
@@ -409,8 +414,8 @@ export function paint({ keepFocus } = {}) {
         </div>
       </div>
       <div class="legend">
-        <span class="key"><span class="swatch"></span>Goal metric, from each campaign's name or objective</span>
-        <span>Green or red: 25% better or worse than the median of creatives shown</span>
+        <span class="key legend-note"><span class="swatch"></span>Goal metric, from each campaign's name or objective</span>
+        <span class="legend-note">Green or red: 25% better or worse than the median of creatives shown</span>
         <span class="key"><span style="color:var(--test);display:inline-flex">${icon.flask(13, 2)}</span>Part of a creative test</span>
         <button type="button" class="check" style="border:0;background:none;cursor:pointer;padding:0" data-set="group=${ui.group ? "0" : "1"}" aria-pressed="${ui.group}">
           <input type="checkbox" tabindex="-1" ${ui.group ? "checked" : ""} style="pointer-events:none"> Group duplicate creatives

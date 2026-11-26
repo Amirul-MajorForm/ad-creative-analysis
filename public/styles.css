@@ -116,6 +116,8 @@ h1, h2, h3 { margin: 0; }
 .title-block h1 { font-family: var(--display); font-size: 18px; font-weight: 700; }
 .title-block .sub { font-size: 12px; color: var(--muted); }
 .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.topbar .controls:has(+ .actions) { flex: 1 1 0; min-width: 0; justify-content: flex-end; }
+.topbar .actions { display: flex; gap: 10px; align-items: center; }
 .content { padding: 20px; display: flex; flex-direction: column; gap: 20px; width: 100%; max-width: 1480px; }
 .btn.menu-btn { display: none; }
 .scrim { display: none; }
@@ -391,6 +393,67 @@ dialog::backdrop { background: rgba(8, 13, 26, 0.45); }
   .detail { grid-template-columns: 1fr; }
   .greeting { font-size: 32px; }
   .tests-list { max-width: none; }
+
+  /* Top bar: title row, then one row of controls that scrolls sideways,
+     so it stays short while it sticks to the top. */
+  .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 0; }
+  .topbar .controls, .topbar .controls:has(+ .actions) { grid-column: 1 / -1; grid-row: 2; margin: 0 -16px; min-width: 0; justify-content: flex-start; }
+  .topbar .actions { gap: 6px; }
+  .hide-sm { display: none; }
+  .title-block h1 { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title-block > div { min-width: 0; }
+  .title-block .sub { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar .controls { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px 2px; gap: 8px; }
+  .topbar .controls::-webkit-scrollbar { display: none; }
+  .topbar .controls > * { flex: none; }
+  .topbar .controls > .label { display: none; }
+  .btn-icon { width: 38px; height: 38px; }
+  .seg button { padding: 7px 11px; }
+
+  /* Creatives list: full-width search, compact legend, two-up gallery. */
+  .card { padding: 14px; }
+  .card-head > .controls { width: 100%; }
+  .card-head #search { flex: 1 1 100%; width: auto !important; }
+  .card-head #sort { flex: 1 1 auto; min-width: 0; }
+  .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -14px; padding: 0 14px; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; }
+  .tile .chips, .detail .chips, .ad-slot .chips { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0; }
+  .legend .legend-note { display: none; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kpi .value { font-size: 18px; overflow-wrap: anywhere; }
+  .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .tile-info { padding: 8px 8px 10px; }
+  .tile .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
+  .metric { padding: 3px 4px; }
+  .metric .v { font-size: 12px; }
+  .tile-name { flex-wrap: wrap; }
+  .tile-name span:first-child { flex-basis: 100%; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+  /* Selected creatives: actions pinned to the bottom of the screen. */
+  .selection-bar { position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 30; box-shadow: var(--shadow-pop); background: var(--surface); }
+  .selection-bar .controls { flex-wrap: nowrap; overflow-x: auto; width: 100%; scrollbar-width: none; }
+  .selection-bar .controls > * { flex: none; }
+  .content:has(.selection-bar) { padding-bottom: 120px; }
+  .dock { bottom: 8px; right: 8px; }
+
+  /* Table: narrower sticky name column. */
+  table.data .name { min-width: 170px; max-width: 200px; }
+
+  /* Detail dialog: media takes at most half the screen. */
+  dialog { max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .detail { max-height: calc(100dvh - 16px); overflow-y: auto; }
+  .detail-media { min-height: 0; }
+  .detail-media img, .detail-media video { max-height: 48vh; }
+  .detail-body { max-height: none; overflow: visible; padding: 14px 16px; }
+  .detail .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+  .drawer-body { padding: 14px 16px; }
+  .drawer-tabs { padding: 8px 16px 0; }
+  .roast-top { flex-direction: column; align-items: stretch; }
+  .roast-score { width: 100%; height: auto; padding: 12px; }
+  .roast-dim { grid-template-columns: minmax(90px, 1fr) 1.4fr 22px; }
+  .ads-row { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ---------- drawer tabs, market banner, jobs ---------- */

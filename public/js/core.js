@@ -200,13 +200,15 @@ export function renderSidebar() {
     </div>`;
 }
 
-export function topbar({ title, sub, controls = "" }) {
+// actions sit beside the title on phones (controls scroll sideways below it).
+export function topbar({ title, sub, controls = "", actions = "" }) {
   $("#topbar").innerHTML = `
     <div class="title-block">
       <button type="button" class="btn btn-icon menu-btn" id="menu-btn" aria-label="Open menu">${icon.menu()}</button>
       <div><h1>${esc(title)}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ""}</div>
     </div>
-    <div class="controls">${controls}</div>`;
+    <div class="controls">${controls}</div>
+    ${actions ? `<div class="actions">${actions}</div>` : ""}`;
 }
 
 export function rangeControls(sel, range) {

@@ -159,7 +159,7 @@ export function demoAccountAds(account, range) {
   const market = /malaysia|\bMY\b/i.test(account.name) ? "MY" : "SG";
   const platformName = isTikTok ? "TikTok" : "Meta";
   const campaigns = [
-    `${market}_${platformName}_${DEMO_BRAND}_Conversion_CPA_Sales_2026`,
+    `${market}_${platformName}_${DEMO_BRAND}_Conversion_CPA_Sales_2026_Shopee`,
     `${market}_${platformName}_${DEMO_BRAND}_Consideration_CPLV_Traffic_2026`,
     `${market}_${platformName}_${DEMO_BRAND}_Awareness_CPM_Reach_2026`,
   ];

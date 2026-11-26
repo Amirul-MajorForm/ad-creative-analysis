@@ -157,6 +157,12 @@ export function installTooltips() {
   };
   document.addEventListener("mouseover", onPointer);
   document.addEventListener("mousemove", onPointer, { passive: true });
+  // Touch: tap a metric label to see its explanation, tap anywhere else to hide it.
+  document.addEventListener("touchstart", (e) => {
+    const el = e.target.closest?.("[data-tip]");
+    if (el) show(el);
+    else if (current) hide();
+  }, { passive: true });
   document.addEventListener("focusin", (e) => {
     const el = e.target.closest?.("[data-tip]");
     el ? show(el) : hide();
@@ -246,4 +252,13 @@ export function toast(message, isError = false) {
   el.textContent = message;
   document.body.append(el);
   setTimeout(() => el.remove(), 3500);
+}
+
+// Brand vs e-commerce campaigns (the server sets ad.campaignType).
+export const CAMPAIGN_TYPES = [["", "All campaigns"], ["brand", "Brand"], ["ecom", "E-commerce"]];
+export const CAMPAIGN_TYPE_TIP = "E-commerce: accounts or campaigns that name a marketplace (Shopee, Lazada, Tokopedia, Redmart, Amazon, TikTok Shop), CPAS, e-commerce, DPA or a catalog, or that run a catalog sales objective. Brand: everything else.";
+// attr(v) gives each button's data attribute, e.g. (v) => `data-ctype="${v}"`.
+export function typeSeg(value, attr) {
+  return `<div class="seg" role="group" aria-label="Campaign type" title="${esc(CAMPAIGN_TYPE_TIP)}">${CAMPAIGN_TYPES
+    .map(([v, l]) => `<button type="button" ${attr(v)} aria-pressed="${(value || "") === v}">${v ? l : "All"}</button>`).join("")}</div>`;
 }

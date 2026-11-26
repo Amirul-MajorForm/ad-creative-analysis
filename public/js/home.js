@@ -1,10 +1,11 @@
 // Homepage: greeting, then the top 3 and bottom 3 ads in a market.
-import { $, esc, fmt, mval, api, shortName, GOAL_LABEL, MARKET_NAMES, platformBadge, load, save } from "./util.js";
+import { $, esc, fmt, mval, api, shortName, GOAL_LABEL, MARKET_NAMES, platformBadge, load, save, typeSeg } from "./util.js";
 import { state, topbar, href, clientById } from "./core.js";
 import { adMock, wireAdMocks } from "./admock.js";
 
 let market = null;
 let period = null;
+let ctype = "";
 let data = null;
 let poll = null;
 let typed = false;
@@ -12,6 +13,7 @@ let typed = false;
 export function mount(root, signal) {
   market = load("home.market", null);
   period = load("home.period", "30");
+  ctype = load("home.type", "");
   if (!market || !state.markets.includes(market)) market = state.markets.includes("SG") ? "SG" : state.markets[0] || "SG";
   data = null;
   clearTimeout(poll);
@@ -30,6 +32,13 @@ export function mount(root, signal) {
   typeGreeting();
 
   root.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-ctype]");
+    if (t) {
+      ctype = t.dataset.ctype;
+      save("home.type", ctype);
+      data = null;
+      return refresh();
+    }
     const m = e.target.closest("[data-market]");
     if (m) {
       market = m.dataset.market;
@@ -79,7 +88,7 @@ async function refresh() {
   if (!data || data.market !== market) body.innerHTML = skeleton("Ranking ads…");
   try {
     const q = period === "ytd" || period === "month" ? `period=${period}` : `days=${period}`;
-    const res = await api(`/api/home?market=${encodeURIComponent(market)}&${q}`);
+    const res = await api(`/api/home?market=${encodeURIComponent(market)}&${q}${ctype ? `&type=${ctype}` : ""}`);
     if (!$("#home-body")) return;
     if (res.status === "loading") {
       $("#home-body").innerHTML = skeleton(
@@ -104,6 +113,7 @@ function paintControls() {
     ${state.markets.length ? `<div class="seg" role="group" aria-label="Market">${state.markets
       .map((m) => `<button type="button" data-market="${m}" aria-pressed="${m === market}" title="${esc(MARKET_NAMES[m] || m)}">${m}</button>`)
       .join("")}</div>` : ""}
+    ${typeSeg(ctype, (v) => `data-ctype="${v}"`)}
     <label class="sr-only" for="home-period">Period</label>
     <select id="home-period" class="select">
       ${[["7", "Last 7 days"], ["14", "Last 14 days"], ["30", "Last 30 days"], ["month", "This month"], ["90", "Last 90 days"], ["ytd", "Year to date"]].map(([v, l]) => `<option value="${v}" ${period === v ? "selected" : ""}>${l}</option>`).join("")}

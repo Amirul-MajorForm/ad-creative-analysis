@@ -128,3 +128,23 @@ export const ACCENTS = [
 ];
 // MajorView's demo teal, used only for the Demo client.
 export const DEMO_ACCENT = { name: "teal", accent: "#0d9488", accentLight: "#ccfbf1", accentDark: "#2dd4bf", gradient: ["#0d9488", "#0891b2"], sidebar: "#0b2729" };
+
+// Campaign type: "ecom" (sales on a marketplace or shop) or "brand"
+// (everything else). An ad is e-commerce when its account or campaign name
+// names a marketplace, CPAS (collaborative ads) or e-commerce, or when it
+// runs a catalog / product-sales objective. Change ECOM_WORDS to adjust.
+export const CAMPAIGN_TYPES = { brand: "Brand", ecom: "E-commerce" };
+const ECOM_WORDS = [
+  "cpas", "shopee", "lazada", "tokopedia", "redmart", "amazon", "zalora", "tiktokshop", "tts",
+  "ecom", "ecomm", "ecommerce", "marketplace", "dpa", "catalog", "catalogue", "gmv", "gmvmax",
+];
+const ECOM_SET = new Set(ECOM_WORDS);
+export function campaignTypeFor(campaignName, accountName, objective) {
+  const text = `${campaignName || ""} ${accountName || ""}`;
+  const lower = text.toLowerCase();
+  if (tokens(lower).some((t) => t.split("+").some((p) => ECOM_SET.has(p)))) return "ecom";
+  if (/e-?commerce|tiktok\s*shop|collaborative\s*ads|product\s*sales/.test(lower)) return "ecom";
+  const o = String(objective || "").toUpperCase();
+  if (/PRODUCT_CATALOG|CATALOG_SALES|PRODUCT_SALES|SHOP_PURCHASE|GMV/.test(o)) return "ecom";
+  return "brand";
+}

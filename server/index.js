@@ -155,7 +155,8 @@ app.get("/api/home", wrap(async (req, res) => {
     req.query.period === "ytd" ? { startDate: `${today().slice(0, 4)}-01-01`, endDate: today() }
     : req.query.period === "month" ? { startDate: `${today().slice(0, 7)}-01`, endDate: today() }
     : { startDate: daysAgo(days - 1), endDate: today() };
-  const result = await getHome(market, range);
+  const type = ["brand", "ecom"].includes(req.query.type) ? req.query.type : "";
+  const result = await getHome(market, range, type);
   if (result.status === "ready") {
     const clients = await getClients();
     for (const a of [...result.top, ...result.bottom]) {
@@ -164,7 +165,7 @@ app.get("/api/home", wrap(async (req, res) => {
     }
   }
   const min = minSpendFor(market);
-  res.json({ market, range, minSpend: min.amount, currency: min.currency, ...result });
+  res.json({ market, type, range, minSpend: min.amount, currency: min.currency, ...result });
 }));
 
 // ---------- creative tests ----------
