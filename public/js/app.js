@@ -93,6 +93,17 @@ async function init() {
     dlg.querySelectorAll("video").forEach((v) => v.pause());
   });
 
+  // A video the platform still refuses: say so, with a link to view it there.
+  document.addEventListener("error", (e) => {
+    const v = e.target;
+    if (v.tagName !== "VIDEO" || !v.matches("[data-mc-video]")) return;
+    const box = document.createElement("div");
+    box.className = "video-error";
+    const link = v.dataset.fallbackUrl;
+    box.innerHTML = `<span>This video couldn't be loaded from the platform. Press refresh at the top of the page, then try again.</span>${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Watch it on the platform</a>` : ""}`;
+    v.replaceWith(box);
+  }, true);
+
   // Expired CDN thumbnails: swap in a plain placeholder.
   document.addEventListener("error", (e) => {
     const img = e.target;

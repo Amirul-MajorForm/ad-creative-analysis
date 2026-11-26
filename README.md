@@ -58,16 +58,27 @@ Read from your campaign naming convention, e.g. `MY_Meta_OATSIDE_Consideration_C
 
 1. Clients set up in Two Minute Reports keep their accounts.
 2. Other accounts are grouped by brand from the account name, so `OATSIDE_SG_CPAS_SHOPEE` and `OATSIDE Malaysia` both become **OATSIDE**.
-3. To fix a grouping, add `clients.json` to the data folder (or point `CLIENTS_FILE` at one):
+3. Only the clients listed in `config/clients.json` are shown. They are matched by name or first word, ignoring case:
 
 ```json
 {
-  "clients": [
-    { "name": "TLC", "accent": "plum", "accounts": ["fads:act_1327849474979840"] }
-  ],
+  "include": ["OATSIDE", "Yoga Movement", "Blackmores", "Strong", "NOBO"],
+  "clients": [],
+  "hide": []
+}
+```
+
+To add or drop a client, edit `include` and redeploy (or empty it to show every client). The same file can also move accounts between clients, set a client's accent, or hide accounts:
+
+```json
+{
+  "include": ["OATSIDE"],
+  "clients": [{ "name": "OATSIDE", "accent": "green", "accounts": ["ttads:7216573742091091970"] }],
   "hide": ["fads:act_674743694682068"]
 }
 ```
+
+A `clients.json` in the data folder (the Railway volume), or a file at `CLIENTS_FILE`, takes priority over the one in the repo.
 
 Accounts are written `connector:accountId` (`fads` = Meta, `ttads` = TikTok). Accents: `indigo`, `plum`, `green`, `blue`.
 
@@ -146,7 +157,7 @@ Each client loads one query per ad account, so a client with 20 accounts takes a
 ## Things to know
 
 - **Preview links expire.** Meta and TikTok image links are signed and expire after a few days. If one breaks, press refresh.
-- **Videos play inside the page** for both Meta and TikTok, and video links expire like images do.
+- **Videos play inside the page** for both Meta and TikTok. They stream through MajorCanvas's own server, because the platforms' video links can refuse other websites and expire (TikTok's within hours). When a link has expired, the server fetches a fresh one from Two Minute Reports and retries. If a platform still refuses, the page says so and links to the ad on the platform. The reason shows in the Railway logs as `video ...: platform returned ...`.
 - **Running analyses live in server memory.** A redeploy stops any that are still running; finished ones are already saved.
 - **Exchange rates are Two Minute Reports'.** Converted amounts can differ slightly from what the ad platform bills.
 - **Confidence on cost metrics is an approximation.** A cost metric such as CPA also depends on price, so the test uses its underlying rate (conversions per click). CPM goals get no significance test.

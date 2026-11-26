@@ -21,8 +21,39 @@ const store = createStore();
 // only accepts keys from here, so the browser can never make the server
 // fetch arbitrary URLs.
 const adIndex = new Map();
+const adSource = new Map(); // adKey -> { account, range }, to refresh expired video links
 const adKey = (a) => `${a.platform}:${a.accountId}:${a.adId}`;
-const remember = (ads) => ads.forEach((a) => adIndex.set(adKey(a), a));
+const remember = (ads, account, range) =>
+  ads.forEach((a) => {
+    adIndex.set(adKey(a), a);
+    if (account && range) adSource.set(adKey(a), { account, range });
+  });
+
+// Platform video links are signed and expire (TikTok's within hours). When
+// one fails, re-fetch that account's ads from TMR for a fresh link.
+const lastRefresh = new Map();
+async function freshVideoUrl(key) {
+  const src = adSource.get(key);
+  if (!src) return null;
+  const rk = `${src.account.connectorId}:${src.account.id}:${src.range.startDate}:${src.range.endDate}`;
+  if (Date.now() - (lastRefresh.get(rk) || 0) > 120000) {
+    lastRefresh.set(rk, Date.now());
+    const { ads } = await getAccountAds(src.account, src.range, { refresh: true });
+    remember(ads, src.account, src.range);
+  }
+  return adIndex.get(key)?.playableVideoUrl || null;
+}
+
+const VIDEO_HOSTS = /(^|\.)(fbcdn\.net|tiktokcdn\.com|tiktokcdn-us\.com|tiktokcdn-eu\.com|byteoversea\.com|ibyteimg\.com|tiktokv\.com|akamaized\.net)$/;
+function videoUrlAllowed(url) {
+  if (url?.startsWith("/demo/")) return true;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && VIDEO_HOSTS.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
 
 const app = express();
 app.use(/^(?!\/api\/uploads).*/, express.json({ limit: "1mb" }));
@@ -103,7 +134,7 @@ app.get("/api/ads", wrap(async (req, res) => {
     try {
       send({ type: "progress", account: account.name, platform: account.connectorId });
       const { ads, fetchedAt } = await getAccountAds(account, range, { refresh: !!req.query.refresh });
-      remember(ads);
+      remember(ads, account, range);
       send({ type: "ads", account: account.name, accountId: account.id, platform: account.connectorId, fetchedAt, ads });
     } catch (err) {
       console.error(`ads ${account.connectorId}:${account.id}:`, err.message);
@@ -119,7 +150,13 @@ app.get("/api/home", wrap(async (req, res) => {
   const days = Math.min(400, Math.max(1, Number(req.query.days) || 30));
   const range = req.query.period === "ytd" ? { startDate: `${today().slice(0, 4)}-01-01`, endDate: today() } : { startDate: daysAgo(days - 1), endDate: today() };
   const result = await getHome(market, range);
-  if (result.status === "ready") remember([...result.top, ...result.bottom]);
+  if (result.status === "ready") {
+    const clients = await getClients();
+    for (const a of [...result.top, ...result.bottom]) {
+      const account = clients.flatMap((c) => c.accounts).find((x) => x.connectorId === a.platform && x.id === a.accountId);
+      remember([a], account, range);
+    }
+  }
   const min = minSpendFor(market);
   res.json({ market, range, minSpend: min.amount, currency: min.currency, ...result });
 }));
@@ -199,7 +236,9 @@ async function testResults(test, { refresh = false } = {}) {
   const adsByKey = new Map();
   if (test.startDate <= end) {
     for (const account of accounts) {
-      const { ads } = await getAccountAds(account, { startDate: test.startDate, endDate: end }, { refresh });
+      const r = { startDate: test.startDate, endDate: end };
+      const { ads } = await getAccountAds(account, r, { refresh });
+      remember(ads, account, r);
       for (const a of ads) adsByKey.set(adKey(a), a);
     }
   }
@@ -212,6 +251,59 @@ app.get("/api/tests/:id/results", wrap(async (req, res) => {
   const { results } = await testResults(test, { refresh: !!req.query.refresh });
   res.json({ results });
 }));
+
+// ---------- video playback ----------
+// Streams an ad's video through this server: no third-party Referer for the
+// platform CDN to reject, byte ranges for seeking, and a fresh link from TMR
+// when the old one has expired. Only videos of loaded ads can be streamed.
+async function fetchVideo(url, range) {
+  const abs = url.startsWith("/") ? `http://127.0.0.1:${PORT}${url}` : url;
+  return fetch(abs, {
+    headers: { ...(range ? { Range: range } : {}), "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36", Accept: "video/*,*/*;q=0.8" },
+    redirect: "follow",
+    signal: AbortSignal.timeout(30000),
+  });
+}
+
+app.get("/api/video", async (req, res) => {
+  const key = String(req.query.k || "");
+  const ad = adIndex.get(key);
+  if (!ad?.playableVideoUrl) return res.status(404).json({ error: "Video not found. Reload the page to load it again." });
+  let url = ad.playableVideoUrl;
+  if (!videoUrlAllowed(url)) return res.status(400).json({ error: "Unsupported video host" });
+  const controller = new AbortController();
+  res.on("close", () => controller.abort());
+  try {
+    let up = await fetchVideo(url, req.headers.range);
+    if ([401, 403, 404, 410].includes(up.status)) {
+      console.warn(`video ${key}: platform returned ${up.status}, fetching a fresh link`);
+      const fresh = await freshVideoUrl(key);
+      if (fresh && fresh !== url && videoUrlAllowed(fresh)) {
+        url = fresh;
+        up = await fetchVideo(url, req.headers.range);
+      }
+    }
+    if (!up.ok && up.status !== 206) {
+      console.warn(`video ${key}: platform returned ${up.status}`);
+      return res.status(502).json({ error: `The platform refused the video (HTTP ${up.status}). Try Refresh.` });
+    }
+    res.status(up.status);
+    for (const h of ["content-type", "content-length", "content-range", "accept-ranges", "last-modified", "etag"]) {
+      const v = up.headers.get(h);
+      if (v) res.setHeader(h, v);
+    }
+    if (!up.headers.get("content-type")?.startsWith("video/")) res.setHeader("Content-Type", "video/mp4");
+    if (!up.headers.get("accept-ranges")) res.setHeader("Accept-Ranges", "bytes");
+    res.setHeader("Cache-Control", "private, max-age=600");
+    const { Readable } = await import("node:stream");
+    Readable.fromWeb(up.body).on("error", () => res.end()).pipe(res);
+  } catch (err) {
+    if (controller.signal.aborted) return;
+    console.warn(`video ${key}: ${err.message}`);
+    if (!res.headersSent) res.status(502).json({ error: "Couldn't load the video from the platform. Try Refresh." });
+    else res.end();
+  }
+});
 
 // ---------- Claude work (runs as background jobs) ----------
 async function saveReport(fields) {
@@ -233,7 +325,11 @@ app.post("/api/analyze", wrap(async (req, res) => {
   const creatives = groups
     .map(resolveGroup)
     .filter((g) => g.length)
-    .map(sumAds)
+    .map((g) => {
+      const c = sumAds(g);
+      const k = adKey(g.reduce((b, a) => (a.spend > b.spend ? a : b)));
+      return { ...c, refreshVideoUrl: () => freshVideoUrl(k) };
+    })
     .filter((c) => !market || c.market === market)
     .sort((a, b) => b.spend - a.spend);
   if (!creatives.length) return res.status(400).json({ error: "No loaded creatives selected. Reload the ads and try again." });
@@ -297,7 +393,8 @@ app.post("/api/roast", wrap(async (req, res) => {
       const lead = ads.reduce((b, a) => (a.spend > b.spend ? a : b));
       const sum = sumAds(ads);
       const uploadId = typeof c.uploadId === "string" ? c.uploadId : null;
-      return { ...sum, playableVideoUrl: lead.playableVideoUrl, thumbnailUrl: lead.thumbnailUrl, _key: `${lead.platform}:${lead.accountId}:${lead.adId}`, adKeys: ads.map((a) => `${a.platform}:${a.accountId}:${a.adId}`), uploadId };
+      const leadKey = adKey(lead);
+      return { ...sum, playableVideoUrl: lead.playableVideoUrl, thumbnailUrl: lead.thumbnailUrl, _key: leadKey, adKeys: ads.map(adKey), uploadId, refreshVideoUrl: () => freshVideoUrl(leadKey) };
     })
     .filter(Boolean);
   if (!creatives.length) return res.status(400).json({ error: "Pick 1 to 5 loaded creatives." });

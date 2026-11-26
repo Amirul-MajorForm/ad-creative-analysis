@@ -172,7 +172,15 @@ async function creativeBlocks(c, label, onProgress) {
       if (c.uploadId) frames = await framesFromUpload(c.uploadId, 6);
       else if (c.playableVideoUrl) {
         onProgress?.(`Extracting 6 frames from ${label}…\n`);
-        frames = await videoFrames(c.playableVideoUrl, 6);
+        try {
+          frames = await videoFrames(c.playableVideoUrl, 6);
+        } catch (err) {
+          // The link may have expired: get a fresh one from TMR and retry once.
+          const fresh = c.refreshVideoUrl ? await c.refreshVideoUrl().catch(() => null) : null;
+          if (!fresh || fresh === c.playableVideoUrl) throw err;
+          onProgress?.(`Got a fresh video link for ${label}, retrying…\n`);
+          frames = await videoFrames(fresh, 6);
+        }
       }
     } catch (err) {
       mediaNote = `Video frames unavailable (${err.message}); scoring from the cover image only.`;

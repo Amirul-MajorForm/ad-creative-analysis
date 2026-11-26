@@ -192,7 +192,7 @@ function detail(t, r) {
   const variants = data.variants
     .map((v) => {
       const snap = t.variants.find((x) => x.label === v.label) || {};
-      const ad = v.total ? { ...v.total, _key: v.adKeys[0] } : { platform: snap.platform, platformLabel: snap.platform === "ttads" ? "TikTok" : "Meta", format: snap.format, thumbnailUrl: snap.thumbnailUrl, adName: snap.name, body: "" };
+      const ad = v.total ? { ...v.total, _key: `${v.total.platform}:${v.total.accountId}:${v.total.adId}` } : { platform: snap.platform, platformLabel: snap.platform === "ttads" ? "TikTok" : "Meta", format: snap.format, thumbnailUrl: snap.thumbnailUrl, adName: snap.name, body: "" };
       const keys = ["spend", "ctr", goal, ...(ad.format === "video" ? ["hookRate", "holdRate"] : ["cpm", "cpc"]), "conversions"].filter((k, i, a) => a.indexOf(k) === i).slice(0, 6);
       const lead = v.label === data.leader;
       return `<div class="variant ${lead ? "leading" : ""}">

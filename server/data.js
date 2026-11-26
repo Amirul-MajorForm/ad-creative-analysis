@@ -38,7 +38,7 @@ export async function getClients({ refresh = false } = {}) {
       await setCached("tmr:accounts-clients", { accounts, tmrClients });
     }
   }
-  const value = await buildClients(accounts, tmrClients);
+  const value = await buildClients(accounts, tmrClients, { demo: DEMO });
   clientsMemo = { at: Date.now(), value };
   return value;
 }

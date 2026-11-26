@@ -153,7 +153,16 @@ async function mediaFor(ad, { frames }) {
       const v = await videoFrames(ad.playableVideoUrl, FRAMES_PER_VIDEO);
       return { frames: v.frames, duration: v.duration };
     } catch {
-      /* fall back to the cover */
+      // Expired link: one retry with a fresh one, else fall back to the cover.
+      try {
+        const fresh = ad.refreshVideoUrl ? await ad.refreshVideoUrl() : null;
+        if (fresh && fresh !== ad.playableVideoUrl) {
+          const v = await videoFrames(fresh, FRAMES_PER_VIDEO);
+          return { frames: v.frames, duration: v.duration };
+        }
+      } catch {
+        /* fall back to the cover */
+      }
     }
   }
   const img = (await compressedImage(ad.thumbnailUrl).catch(() => null)) || (await fetchImage(ad.thumbnailUrl));

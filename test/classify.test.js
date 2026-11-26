@@ -79,3 +79,28 @@ test("rankAds compares each ad with its own account's median", () => {
   assert.equal(top[0].adId, "5");
   assert.equal(bottom[0].adId, "4");
 });
+
+test("client allowlist matches names and first words, ignoring case", async () => {
+  const { included } = await import("../server/clients.js");
+  const list = ["OATSIDE", "Yoga Movement", "Blackmores", "Strong", "NOBO"];
+  assert.ok(included("OATSIDE", list));
+  assert.ok(included("Strong Pilates", list));
+  assert.ok(included("yoga movement", list));
+  assert.ok(!included("BlueSG", list));
+  assert.ok(!included("Stronghold", list));
+  assert.ok(!included("Singapore Cat Festival", list));
+  assert.ok(included("Anything", []));
+});
+
+test("the shipped config limits clients to the five agreed ones", async () => {
+  process.env.CLIENTS_FILE = new URL("../config/clients.json", import.meta.url).pathname;
+  const clients = await buildClients([
+    { id: "act_1", name: "OATSIDE Malaysia", connectorId: "fads" },
+    { id: "act_2", name: "STRONG Pilates Singapore", connectorId: "fads" },
+    { id: "act_3", name: "Strong Pilates Singapore", connectorId: "fads" },
+    { id: "act_4", name: "BlueSG", connectorId: "fads" },
+    { id: "act_5", name: "Blackmores - Majorform", connectorId: "fads" },
+  ]);
+  delete process.env.CLIENTS_FILE;
+  assert.deepEqual(clients.map((c) => [c.name, c.accounts.length]), [["Blackmores", 1], ["OATSIDE", 1], ["Strong Pilates", 2]]);
+});

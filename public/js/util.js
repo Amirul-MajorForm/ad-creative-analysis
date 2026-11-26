@@ -110,6 +110,13 @@ export const median = (xs) => {
   return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 };
 
+// ---------- video ----------
+// Videos stream through the server (/api/video), which handles expired links.
+export const videoSrc = (key) => `/api/video?k=${encodeURIComponent(key)}`;
+export function videoTag(key, { poster = "", fallback = "", autoplay = false, style = "" } = {}) {
+  return `<video src="${esc(videoSrc(key))}" ${poster && !poster.startsWith("data:") ? `poster="${esc(poster)}"` : ""} controls playsinline preload="metadata" ${autoplay ? "autoplay" : ""} data-mc-video data-fallback-url="${esc(fallback)}" style="${esc(style)}"></video>`;
+}
+
 // ---------- API ----------
 export async function api(path, opts = {}) {
   const res = await fetch(path, {

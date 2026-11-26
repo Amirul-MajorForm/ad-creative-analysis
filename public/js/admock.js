@@ -1,5 +1,5 @@
 // Renders an ad as people saw it: a Meta feed post or a TikTok video.
-import { esc, icon } from "./util.js";
+import { esc, icon, videoSrc } from "./util.js";
 
 const CTA_TEXT = {
   SHOP_NOW: "Shop now", LEARN_MORE: "Learn more", SIGN_UP: "Sign up", BOOK_TRAVEL: "Book now", BOOK_NOW: "Book now",
@@ -27,7 +27,7 @@ export function adMock(ad, brand) {
 
   if (ad.platform === "ttads") {
     return `
-      <div class="tt-post" role="group" aria-label="${esc(alt)}" data-tt="${esc(ad.playableVideoUrl || "")}">
+      <div class="tt-post" role="group" aria-label="${esc(alt)}" data-tt="${esc(ad.playableVideoUrl && ad._key ? videoSrc(ad._key) : "")}">
         ${img}
         <button type="button" class="play" data-play-tt aria-label="Play video"><span>${icon.play(22)}</span></button>
         <div class="tt-overlay">
@@ -45,7 +45,7 @@ export function adMock(ad, brand) {
         <span class="who"><b>${esc(name)}</b><span>Sponsored</span></span>
       </div>
       ${ad.body ? `<p class="fb-copy">${esc(ad.body)}</p>` : ""}
-      <button type="button" class="fb-media" ${ad.format === "video" && ad.playableVideoUrl ? `data-play-fb="${esc(ad.playableVideoUrl)}"` : `data-open-ad="${esc(ad._key || "")}"`} aria-label="${ad.format === "video" ? "Play video" : "Open ad"}">
+      <button type="button" class="fb-media" ${ad.format === "video" && ad.playableVideoUrl && ad._key ? `data-play-fb="${esc(videoSrc(ad._key))}" data-fallback-url="${esc(ad.previewUrl || "")}"` : `data-open-ad="${esc(ad._key || "")}"`} aria-label="${ad.format === "video" ? "Play video" : "Open ad"}">
         ${img || `<div class="ph">${ad.format === "video" ? icon.video() : icon.image()}</div>`}
         ${ad.format === "video" ? `<span class="play"><span>${icon.play()}</span></span>` : ""}
       </button>
@@ -70,10 +70,8 @@ export function wireAdMocks(root, onOpen) {
       if (src) {
         play.remove();
         const v = document.createElement("video");
-        v.src = src;
-        v.controls = true;
-        v.autoplay = true;
-        v.playsInline = true;
+        Object.assign(v, { src, controls: true, autoplay: true, playsInline: true });
+        v.dataset.mcVideo = "";
         box.prepend(v);
         box.querySelector(".tt-overlay")?.remove();
       } else if (onOpen) onOpen(box.closest("[data-key]")?.dataset.key);
@@ -83,6 +81,8 @@ export function wireAdMocks(root, onOpen) {
     if (fb) {
       const v = document.createElement("video");
       Object.assign(v, { src: fb.dataset.playFb, controls: true, autoplay: true, playsInline: true });
+      v.dataset.mcVideo = "";
+      v.dataset.fallbackUrl = fb.dataset.fallbackUrl || "";
       v.style.cssText = "width:100%;display:block;max-height:480px;background:#000";
       fb.replaceWith(v);
       return;

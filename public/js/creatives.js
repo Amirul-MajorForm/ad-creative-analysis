@@ -1,5 +1,5 @@
 // Creatives view: headline callouts, KPI tiles, gallery and table.
-import { $, esc, fmt, mval, api, METRICS, GOAL_LABEL, MARKET_NAMES, lowerIsBetter, median, platformBadge, icon, load, save, DASH } from "./util.js";
+import { $, esc, fmt, mval, api, videoTag, METRICS, GOAL_LABEL, MARKET_NAMES, lowerIsBetter, median, platformBadge, icon, load, save, DASH } from "./util.js";
 import { roastPill } from "./roastview.js";
 import { onJobsChange, jobsList } from "./jobs.js";
 import { state, loadAds, loadTests, testMarkers, topbar, rangeControls, rangeFor, getRangeSel, setRangeSel, href } from "./core.js";
@@ -637,13 +637,13 @@ function openDetail(key) {
   const meds = current.meds;
   const playable = c.playableVideoUrl;
   const media = playable
-    ? `<video src="${esc(playable)}" poster="${esc(c.thumbnailUrl || "")}" controls playsinline></video>`
+    ? videoTag(c.key, { poster: c.thumbnailUrl, fallback: c.previewUrl || c.videoUrl || "", autoplay: true })
     : c.thumbnailUrl
       ? `<img src="${esc(c.thumbnailUrl)}" alt="${esc(c.adName)}" referrerpolicy="no-referrer">`
       : `<span class="muted">No preview</span>`;
   const links = [
-    c.previewUrl && !playable ? `<a href="${esc(c.previewUrl)}" target="_blank" rel="noopener">${c.format === "video" ? "Watch in Meta's ad preview" : "Open Meta's ad preview"}</a>` : "",
-    c.videoUrl && !playable ? `<a href="${esc(c.videoUrl)}" target="_blank" rel="noopener">Open the video</a>` : "",
+    c.platform === "fads" && c.previewUrl ? `<a href="${esc(c.previewUrl)}" target="_blank" rel="noopener">Open Meta's ad preview</a>` : "",
+    c.platform === "fads" && c.videoUrl ? `<a href="${esc(c.videoUrl)}" target="_blank" rel="noopener">Open the video on Facebook</a>` : "",
     c.landingUrl ? `<a href="${esc(c.landingUrl)}" target="_blank" rel="noopener">Landing page</a>` : "",
   ].filter(Boolean).join("");
   const keys = ["spend", "impressions", "cpm", "clicks", "ctr", "cpc", "landingPageViews", "cplv", "conversions", "cpa", "roas", ...(c.format === "video" ? ["hookRate", "holdRate", "cpv"] : [])];
