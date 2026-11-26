@@ -45,7 +45,7 @@ export function adMock(ad, brand) {
         <span class="who"><b>${esc(name)}</b><span>Sponsored</span></span>
       </div>
       ${ad.body ? `<p class="fb-copy">${esc(ad.body)}</p>` : ""}
-      <button type="button" class="fb-media" data-open-ad="${esc(ad._key || "")}" aria-label="${ad.format === "video" ? "Open video" : "Open ad"}">
+      <button type="button" class="fb-media" ${ad.format === "video" && ad.playableVideoUrl ? `data-play-fb="${esc(ad.playableVideoUrl)}"` : `data-open-ad="${esc(ad._key || "")}"`} aria-label="${ad.format === "video" ? "Play video" : "Open ad"}">
         ${img || `<div class="ph">${ad.format === "video" ? icon.video() : icon.image()}</div>`}
         ${ad.format === "video" ? `<span class="play"><span>${icon.play()}</span></span>` : ""}
       </button>
@@ -77,6 +77,14 @@ export function wireAdMocks(root, onOpen) {
         box.prepend(v);
         box.querySelector(".tt-overlay")?.remove();
       } else if (onOpen) onOpen(box.closest("[data-key]")?.dataset.key);
+      return;
+    }
+    const fb = e.target.closest("[data-play-fb]");
+    if (fb) {
+      const v = document.createElement("video");
+      Object.assign(v, { src: fb.dataset.playFb, controls: true, autoplay: true, playsInline: true });
+      v.style.cssText = "width:100%;display:block;max-height:480px;background:#000";
+      fb.replaceWith(v);
       return;
     }
     const open = e.target.closest("[data-open-ad]");

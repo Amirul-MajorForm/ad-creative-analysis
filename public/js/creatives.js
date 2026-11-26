@@ -1,5 +1,7 @@
 // Creatives view: headline callouts, KPI tiles, gallery and table.
-import { $, esc, fmt, METRICS, GOAL_LABEL, MARKET_NAMES, lowerIsBetter, median, platformBadge, icon, load, save, DASH } from "./util.js";
+import { $, esc, fmt, mval, api, METRICS, GOAL_LABEL, MARKET_NAMES, lowerIsBetter, median, platformBadge, icon, load, save, DASH } from "./util.js";
+import { roastPill } from "./roastview.js";
+import { onJobsChange, jobsList } from "./jobs.js";
 import { state, loadAds, loadTests, testMarkers, topbar, rangeControls, rangeFor, getRangeSel, setRangeSel, href } from "./core.js";
 import { ctaText } from "./admock.js";
 import { openAddToTest } from "./tests.js";
@@ -8,7 +10,13 @@ import { openAnalysis } from "./analysis.js";
 const PAGE = 48;
 let ui = null;
 let client = null;
-let current = { list: [], all: [] };
+let current = { list: [], all: [], market: null, currencies: [] };
+let roastScores = {};
+const loadRoastScores = () =>
+  api(`/api/roast-scores?client=${encodeURIComponent(client.id)}`).then((j) => {
+    roastScores = j.scores;
+    paint();
+  }).catch(() => {});
 
 const adKey = (a) => `${a.platform}:${a.accountId}:${a.adId}`;
 const SUM = ["spend", "impressions", "clicks", "linkClicks", "conversions", "conversionValue", "landingPageViews", "hookViews", "holdViews", "completedViews"];
@@ -59,17 +67,29 @@ export function buildCreatives(ads, group = true) {
 }
 
 // Compare each creative with the median of creatives sharing its goal metric.
+// Costs only compare within one currency, so medians are kept per currency.
 export function analyse(list) {
-  const total = list.reduce((s, c) => s + c.spend, 0);
-  const minSpend = total * 0.01;
+  const byCur = new Map();
+  for (const c of list) {
+    if (!byCur.has(c.currency)) byCur.set(c.currency, []);
+    byCur.get(c.currency).push(c);
+  }
   const goalMed = {};
-  for (const g of Object.keys(GOAL_LABEL)) goalMed[g] = median(list.filter((c) => c.goal === g && c.spend > 0).map((c) => c[g]));
   const metricMed = {};
-  for (const m of Object.keys(METRICS)) metricMed[m] = median(list.filter((c) => c.spend > 0).map((c) => c[m]));
+  const totals = {};
+  for (const [cur, group] of byCur) {
+    totals[cur] = group.reduce((s, c) => s + c.spend, 0);
+    goalMed[cur] = {};
+    for (const g of Object.keys(GOAL_LABEL)) goalMed[cur][g] = median(group.filter((c) => c.goal === g && c.spend > 0).map((c) => c[g]));
+    metricMed[cur] = {};
+    for (const m of Object.keys(METRICS)) metricMed[cur][m] = median(group.filter((c) => c.spend > 0).map((c) => c[m]));
+  }
+  const total = Object.values(totals).reduce((a, b) => a + b, 0);
 
   for (const c of list) {
     const v = c[c.goal];
-    const med = goalMed[c.goal];
+    const med = goalMed[c.currency][c.goal];
+    const minSpend = totals[c.currency] * 0.01;
     c.flag = null;
     if (v != null && med && c.spend >= minSpend) {
       const low = lowerIsBetter(c.goal);
@@ -79,8 +99,8 @@ export function analyse(list) {
     c.badge = null;
   }
   // Winner and loser per goal group, among creatives with real spend.
-  for (const g of Object.keys(GOAL_LABEL)) {
-    const pool = list.filter((c) => c.goal === g && c[g] != null && c.spend > 0);
+  for (const [cur, group] of byCur) for (const g of Object.keys(GOAL_LABEL)) {
+    const pool = group.filter((c) => c.goal === g && c[g] != null && c.spend > 0);
     if (pool.length < 4) continue;
     const ms = median(pool.map((c) => c.spend));
     const big = pool.filter((c) => c.spend >= ms);
@@ -89,12 +109,12 @@ export function analyse(list) {
     big[0].badge = "winner";
     big[big.length - 1].badge = "loser";
   }
-  return { total, goalMed, metricMed };
+  return { total, totals, goalMed, metricMed, currencies: [...byCur.keys()] };
 }
 
 function tone(metric, value, c, meds) {
   if (value == null) return "";
-  const med = metric === c.goal ? meds.goalMed[metric] : meds.metricMed[metric];
+  const med = metric === c.goal ? meds.goalMed[c.currency]?.[metric] : meds.metricMed[c.currency]?.[metric];
   if (!med) return "";
   const def = METRICS[metric];
   if (!def.low && !def.up) return "";
@@ -116,7 +136,7 @@ export function mount(root, signal, cl, params) {
   client = cl;
   const saved = load(`ui.${client.id}`, {});
   ui = {
-    market: params.market || saved.market || "",
+    market: params.market || saved.market || null, // null: pick the biggest market
     platform: saved.platform || "",
     chip: "all",
     search: "",
@@ -129,6 +149,16 @@ export function mount(root, signal, cl, params) {
     selected: new Set(),
   };
   loadTests(client.id).then(() => paint()).catch(() => {});
+  roastScores = {};
+  loadRoastScores();
+  // Refresh ROAST badges when a ROAST finishes.
+  let doneCount = 0;
+  const off = onJobsChange(() => {
+    const n = jobsList().filter((j) => j.kind === "roast" && j.status === "done").length;
+    if (n !== doneCount) loadRoastScores();
+    doneCount = n;
+  });
+  signal.addEventListener("abort", off);
   if (params.analysis) setTimeout(() => openAnalysis(client, () => current), 0);
 
   const persist = () => save(`ui.${client.id}`, { market: ui.market, platform: ui.platform, sort: ui.sort, group: ui.group, view: ui.view });
@@ -160,6 +190,7 @@ export function mount(root, signal, cl, params) {
       });
     }
     if (t.closest("[data-analyse-selected]")) return openAnalysis(client, () => current, { mode: "checked", selected: ui.selected });
+    if (t.closest("[data-roast-selected]")) return openAnalysis(client, () => current, { tab: "roast", selected: ui.selected });
     const chev = t.closest("[data-expand]");
     if (chev) {
       const k = chev.dataset.expand;
@@ -251,11 +282,17 @@ export function paint({ keepFocus } = {}) {
   // Markets and platforms that have data.
   const allAds = entry.ads;
   const markets = [...new Set(allAds.map((a) => a.market))].sort((a, b) => (a === "REG") - (b === "REG") || a.localeCompare(b));
-  if (ui.market && allAds.length && !markets.includes(ui.market)) ui.market = "";
+  if (allAds.length && ui.market !== "ALL" && !markets.includes(ui.market)) {
+    // Default to the market with the most spend.
+    const spendBy = {};
+    for (const a of allAds) spendBy[a.market] = (spendBy[a.market] || 0) + a.spend;
+    ui.market = markets.slice().sort((a, b) => (spendBy[b] || 0) - (spendBy[a] || 0))[0] || "ALL";
+  }
+  const mk = ui.market === "ALL" ? null : ui.market;
   const platforms = [...new Set(allAds.map((a) => a.platform))];
   if (ui.platform && allAds.length && !platforms.includes(ui.platform)) ui.platform = "";
 
-  const scoped = allAds.filter((a) => (!ui.market || a.market === ui.market) && (!ui.platform || a.platform === ui.platform));
+  const scoped = allAds.filter((a) => (!mk || a.market === mk) && (!ui.platform || a.platform === ui.platform));
   const creatives = buildCreatives(scoped, ui.group);
   const meds = analyse(creatives);
   for (const c of creatives) c.test = c.adKeys.map((k) => markers.get(k)).find(Boolean) || null;
@@ -285,7 +322,7 @@ export function paint({ keepFocus } = {}) {
     if (sortKey === "goal") {
       // Best first on each creative's own goal metric, relative to its group median.
       const s = (c) => {
-        const v = c[c.goal], m = meds.goalMed[c.goal];
+        const v = c[c.goal], m = meds.goalMed[c.currency]?.[c.goal];
         if (v == null || !m) return -Infinity;
         return lowerIsBetter(c.goal) ? m / v : v / m;
       };
@@ -297,16 +334,16 @@ export function paint({ keepFocus } = {}) {
     if (bv == null) return -1;
     return dir * (av - bv);
   });
-  current = { list, all: creatives, meds };
+  current = { list, all: creatives, meds, market: mk, currencies: meds.currencies.filter(Boolean) };
 
-  const title = `${client.name}${ui.market ? ` ${ui.market === "REG" ? "· Regional" : ui.market}` : ""}`;
+  const title = `${client.name}${mk ? ` ${mk === "REG" ? "· Regional" : mk === "OTHER" ? "· Other" : mk}` : " · All markets"}`;
   topbar({
     title,
     sub: "Creative performance",
     controls: `
-      ${markets.length > 1 ? `<div class="seg" role="group" aria-label="Market">
-        <button type="button" data-set="market=" aria-pressed="${!ui.market}">All</button>
+      ${markets.length ? `<span class="label" aria-hidden="true">Market</span><div class="seg" role="group" aria-label="Market">
         ${markets.map((m) => `<button type="button" data-set="market=${m}" aria-pressed="${ui.market === m}" title="${esc(MARKET_NAMES[m] || m)}">${m === "REG" ? "Regional" : m === "OTHER" ? "Other" : m}</button>`).join("")}
+        ${markets.length > 1 ? `<button type="button" data-set="market=ALL" aria-pressed="${ui.market === "ALL"}" title="All markets. Costs compare within one currency only.">All</button>` : ""}
       </div>` : ""}
       ${platforms.length > 1 ? `<div class="seg" role="group" aria-label="Platform">
         <button type="button" data-set="platform=" aria-pressed="${!ui.platform}">All</button>
@@ -377,6 +414,7 @@ export function paint({ keepFocus } = {}) {
         <strong>${ui.selected.size} creative${ui.selected.size > 1 ? "s" : ""} selected</strong>
         <div class="controls">
           <button type="button" class="btn btn-test" data-add-test>${icon.flask(14, 2)} Add to creative test</button>
+          <button type="button" class="btn" data-roast-selected ${ui.selected.size > 5 ? 'disabled title="ROAST takes up to 5 creatives"' : ""}>ROAST${ui.selected.size > 1 && ui.selected.size <= 3 ? " (compare)" : ""}</button>
           <button type="button" class="btn" data-analyse-selected>Analyse with Claude</button>
           <button type="button" class="btn-link" data-clear>Clear</button>
         </div>
@@ -384,7 +422,7 @@ export function paint({ keepFocus } = {}) {
       ${list.length ? (ui.view === "table" ? table(shown, list, meds) : gallery(shown, meds)) : `<div class="empty">No creatives match these filters.</div>`}
       ${list.length > ui.shown ? `<div class="more"><button type="button" class="btn btn-alt" data-more>Show more (${list.length - ui.shown} left)</button></div>` : ""}
     </section>
-    <p class="note">Source: Two Minute Reports${entry.fetchedAt ? `, fetched ${fmt.ago(entry.fetchedAt)}` : ""}. Conversions use each ad account's own conversion setup. Video thumbnails are the cover frame. ${state.config.currency ? `Money in ${esc(state.config.currency)}.` : "Money is in each ad account's own currency."}</p>`;
+    <p class="note">Source: Two Minute Reports${entry.fetchedAt ? `, fetched ${fmt.ago(entry.fetchedAt)}` : ""}. Conversions use each ad account's own conversion setup. Video thumbnails are the cover frame. ${state.config.currency ? `Money in ${esc(state.config.currency)}.` : "Money is in each market's currency, converted by Two Minute Reports where an account bills in another currency."}</p>`;
 
   if (keepFocus) {
     const el = $(`#${keepFocus}`);
@@ -405,30 +443,47 @@ function goalsIn(list) {
   return [...new Set(list.map((c) => GOAL_LABEL[c.goal]))].join(" / ");
 }
 
+// Sums money per currency, e.g. "SGD 1,234.56 · MYR 5,678.90".
+function moneyByCurrency(items, key = "spend", opts = {}) {
+  const by = {};
+  for (const c of items) by[c.currency] = (by[c.currency] || 0) + (c[key] || 0);
+  return Object.entries(by)
+    .sort((a, b) => b[1] - a[1])
+    .map(([cur, v]) => fmt.money(v, cur === "null" || cur === "undefined" ? null : cur, opts))
+    .join(" · ");
+}
+
 function callouts(creatives, meds) {
   const bad = creatives.filter((c) => c.flag === "bad");
   const good = creatives.filter((c) => c.flag === "good");
   if (!bad.length && !good.length) return "";
-  const share = (xs) => (meds.total ? xs.reduce((s, c) => s + c.spend, 0) / meds.total : 0);
+  // Shares of spend are only meaningful within one currency.
+  const single = meds.currencies.length === 1;
+  const share = (xs) => (single && meds.total ? xs.reduce((s, c) => s + c.spend, 0) / meds.total : null);
+  const shareText = (xs) => (single ? `${fmt.share(share(xs))} of spend` : "spend");
   const conv = creatives.reduce((s, c) => s + c.conversions, 0);
   const goodConv = good.reduce((s, c) => s + c.conversions, 0);
   return `<section class="callouts" aria-label="Headlines">
     ${bad.length ? `<div class="callout edge-bad">
       <span class="label">Underperforming spend</span>
-      <span class="big num">${fmt.money(bad.reduce((s, c) => s + c.spend, 0))}</span>
-      <p>${fmt.share(share(bad))} of spend went to ${bad.length} creative${bad.length > 1 ? "s" : ""} with a ${esc(goalsIn(bad))} more than 2x worse than the median.</p>
+      <span class="big num">${moneyByCurrency(bad)}</span>
+      <p>${single ? `${fmt.share(share(bad))} of spend` : "This"} went to ${bad.length} creative${bad.length > 1 ? "s" : ""} with a ${esc(goalsIn(bad))} more than 2x worse than the median.</p>
       <button type="button" class="btn-link" data-set="chip=flagged">→ Review ${bad.length > 1 ? `these ${bad.length}` : "it"}</button>
     </div>` : ""}
     ${good.length ? `<div class="callout edge-good">
       <span class="label">Ready to scale</span>
       <span class="big">${goodConv && conv ? `${fmt.share(goodConv / conv)} of conversions` : `${good.length} creative${good.length > 1 ? "s" : ""}`}</span>
-      <p>${goodConv && conv ? `come from ${good.length} creative${good.length > 1 ? "s" : ""}` : "are"} at least 25% better than the median on ${esc(goalsIn(good))}, using ${fmt.share(share(good))} of spend.</p>
+      <p>${goodConv && conv ? `come from ${good.length} creative${good.length > 1 ? "s" : ""}` : "are"} at least 25% better than the median on ${esc(goalsIn(good))}${single ? `, using ${fmt.share(share(good))} of spend` : ""}.</p>
       <button type="button" class="btn-link" data-set="chip=winners">→ See the winners</button>
     </div>` : ""}
   </section>`;
 }
 
 function kpis(creatives) {
+  const curs = [...new Set(creatives.map((c) => c.currency))];
+  const cur = curs.length === 1 ? curs[0] : null;
+  const mixed = curs.length > 1;
+  const cost = (v) => (mixed ? DASH : fmt.cost(v, cur));
   const sum = (k) => creatives.reduce((s, c) => s + (c[k] || 0), 0);
   const t = ratios({ format: "", spend: sum("spend"), impressions: sum("impressions"), clicks: sum("clicks"), conversions: sum("conversions"), conversionValue: sum("conversionValue"), landingPageViews: sum("landingPageViews"), hookViews: 0, holdViews: 0 });
   const vids = creatives.filter((c) => c.format === "video");
@@ -439,12 +494,14 @@ function kpis(creatives) {
   const metaSpend = meta.reduce((s, c) => s + c.spend, 0);
   const tiles = [
     ["Creatives", creatives.length.toLocaleString(), `Meta ${meta.length} · TikTok ${creatives.length - meta.length}`],
-    ["Spend", fmt.money(t.spend), t.spend ? `Meta ${fmt.share(metaSpend / t.spend)} · TikTok ${fmt.share(1 - metaSpend / t.spend)}` : ""],
-    ["Impressions", fmt.count(t.impressions), `CPM ${fmt.cost(t.cpm)}`],
+    mixed
+      ? ["Spend", `<span style="font-size:15px">${moneyByCurrency(creatives)}</span>`, "Mixed currencies: pick one market to compare costs"]
+      : ["Spend", fmt.money(t.spend, cur), t.spend ? `Meta ${fmt.share(metaSpend / t.spend)} · TikTok ${fmt.share(1 - metaSpend / t.spend)}` : ""],
+    ["Impressions", fmt.count(t.impressions), `CPM ${cost(t.cpm)}`],
     ["CTR", fmt.pct(t.ctr), `${fmt.count(t.clicks)} clicks`],
-    ["Landing page views", fmt.count(t.landingPageViews), `CPLV ${fmt.cost(t.cplv)}`],
-    ["Conversions", fmt.count(t.conversions), `CPA ${fmt.cost(t.cpa)}`],
-    ["ROAS", fmt.x(t.roas), t.conversionValue ? `${fmt.money(t.conversionValue, { compact: true })} value` : "No conversion value tracked"],
+    ["Landing page views", fmt.count(t.landingPageViews), `CPLV ${cost(t.cplv)}`],
+    ["Conversions", fmt.count(t.conversions), `CPA ${cost(t.cpa)}`],
+    ["ROAS", mixed ? DASH : fmt.x(t.roas), mixed ? "Mixed currencies" : t.conversionValue ? `${fmt.money(t.conversionValue, cur, { compact: true })} value` : "No conversion value tracked"],
     ["Video hook rate", fmt.pct(vi ? vh / vi : null, 1), `Hold rate ${fmt.pct(vh ? vho / vh : null, 1)}`],
   ];
   return `<section class="kpis" aria-label="Key metrics">${tiles
@@ -461,6 +518,11 @@ function testPill(c) {
   if (!c.test) return "";
   const label = `${c.test.test.name} · ${c.test.variant.label}`;
   return `<a class="pill pill-test" href="${href(client.id, "tests", c.test.test.id)}" title="${esc(label)}">${icon.flask(12, 2.2)}<span style="overflow:hidden;text-overflow:ellipsis">${esc(label)}</span></a>`;
+}
+
+function roastBadge(c) {
+  const r = c.adKeys.map((k) => roastScores[k]).find(Boolean);
+  return r ? `<a href="${href(client.id, "reports", r.reportId)}" style="text-decoration:none;align-self:flex-start">${roastPill(r.score)}</a>` : "";
 }
 
 function statusPill(c) {
@@ -489,10 +551,11 @@ function gallery(list, meds) {
             ${c.badge === "winner" ? '<span class="pill pill-good">winner</span>' : c.badge === "loser" ? '<span class="pill pill-bad">loser</span>' : ""}
             ${statusPill(c)}
           </div>
+          ${roastBadge(c)}
           <span class="tile-sub" title="${esc(c.campaigns.join(", "))}">${esc(c.campaignName)}</span>
           ${testPill(c)}
           <div class="metrics">${cardMetrics(c)
-            .map((k) => `<div class="metric ${k === c.goal ? "goal" : ""}" title="${esc(METRICS[k].tip)}${k === c.goal ? " Goal metric for this campaign." : ""}"><span class="l">${METRICS[k].label}</span><span class="v ${tone(k, c[k], c, meds)}">${k === "spend" ? fmt.money(c[k], { compact: true }) : METRICS[k].f(c[k])}</span></div>`)
+            .map((k) => `<div class="metric ${k === c.goal ? "goal" : ""}" title="${esc(METRICS[k].tip)}${k === c.goal ? " Goal metric for this campaign." : ""}"><span class="l">${METRICS[k].label}</span><span class="v ${tone(k, c[k], c, meds)}">${mval(k, c[k], c.currency, { compact: true })}</span></div>`)
             .join("")}</div>
         </div>
       </article>`)
@@ -502,6 +565,8 @@ function gallery(list, meds) {
 const COLS = ["spend", "impressions", "cpm", "ctr", "cpc", "landingPageViews", "cplv", "conversions", "cpa", "roas", "cpv", "hookRate", "holdRate"];
 
 function table(shown, all, meds) {
+  const curs = [...new Set(all.map((c) => c.currency))];
+  const one = curs.length === 1 ? curs[0] : null;
   let rows = shown;
   if (ui.tableSort) {
     const { key, dir } = ui.tableSort;
@@ -521,7 +586,7 @@ function table(shown, all, meds) {
     const v = c[k];
     const goal = k === c.goal;
     const t = child ? "" : tone(k, v, c, meds);
-    return `<td class="${goal ? "goal" : ""} ${t}" ${goal ? 'title="Goal metric"' : ""}>${k === "spend" ? fmt.money(v) : METRICS[k].f(v)}</td>`;
+    return `<td class="${goal ? "goal" : ""} ${t}" ${goal ? 'title="Goal metric"' : ""}>${mval(k, v, c.currency, { noCur: !!one })}</td>`;
   };
   const sum = (k) => all.reduce((s, c) => s + (c[k] || 0), 0);
   const tot = ratios({ format: "", ...Object.fromEntries(SUM.map((k) => [k, sum(k)])) });
@@ -536,7 +601,7 @@ function table(shown, all, meds) {
       <th class="name" data-sort="adName" aria-sort="${sortAttr("adName")}" scope="col">Creative${arrow("adName")}</th>
       <th class="left" data-sort="platformLabel" aria-sort="${sortAttr("platformLabel")}" scope="col">Platform${arrow("platformLabel")}</th>
       <th class="left" scope="col" data-sort="goal" aria-sort="${sortAttr("goal")}">Goal${arrow("goal")}</th>
-      ${COLS.map((k) => `<th data-sort="${k}" aria-sort="${sortAttr(k)}" scope="col" title="${esc(METRICS[k].tip)}">${METRICS[k].label}${arrow(k)}</th>`).join("")}
+      ${COLS.map((k) => `<th data-sort="${k}" aria-sort="${sortAttr(k)}" scope="col" title="${esc(METRICS[k].tip)}">${METRICS[k].label}${one && METRICS[k].money ? ` <span style="font-weight:500">(${esc(one)})</span>` : ""}${arrow(k)}</th>`).join("")}
     </tr></thead>
     <tbody>${rows
       .map((c) => {
@@ -553,7 +618,7 @@ function table(shown, all, meds) {
             ${c.thumbnailUrl ? `<img src="${esc(c.thumbnailUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="ph"></span>'}
             <span class="name-text"><span class="t"><span title="${esc(c.adName)}">${esc(c.adName)}</span>
               ${c.badge === "winner" ? '<span class="pill pill-good">winner</span>' : c.badge === "loser" ? '<span class="pill pill-bad">loser</span>' : ""}
-              ${statusPill(c)}${c.test ? `<a class="pill pill-test" href="${href(client.id, "tests", c.test.test.id)}" title="${esc(c.test.test.name)}">${icon.flask(11, 2.2)}${esc(c.test.variant.label)}</a>` : ""}
+              ${statusPill(c)}${(() => { const r = c.adKeys.map((k) => roastScores[k]).find(Boolean); return r ? roastPill(r.score) : ""; })()}${c.test ? `<a class="pill pill-test" href="${href(client.id, "tests", c.test.test.id)}" title="${esc(c.test.test.name)}">${icon.flask(11, 2.2)}${esc(c.test.variant.label)}</a>` : ""}
             </span><span class="s">${esc(c.format)}${c.adCount > 1 ? ` · ${c.adCount} ads` : ""} · ${esc(c.campaignName)}</span></span>
           </div></th>
           <td class="left">${esc(c.platformLabel)}</td><td class="left">${GOAL_LABEL[c.goal]}</td>
@@ -561,7 +626,7 @@ function table(shown, all, meds) {
         </tr>${kids}`;
       })
       .join("")}</tbody>
-    <tfoot><tr><th class="name" scope="row">Total · ${all.length} creatives</th><td class="left"></td><td class="left"></td>${COLS.map((k) => `<td>${k === "spend" ? fmt.money(tot[k]) : METRICS[k].f(tot[k])}</td>`).join("")}</tr></tfoot>
+    <tfoot><tr><th class="name" scope="row">Total · ${all.length} creatives</th><td class="left"></td><td class="left"></td>${COLS.map((k) => `<td>${one || !METRICS[k].money ? mval(k, tot[k], one, { noCur: true }) : k === "spend" ? moneyByCurrency(all) : DASH}</td>`).join("")}</tr></tfoot>
   </table></div>`;
 }
 
@@ -599,11 +664,19 @@ function openDetail(key) {
         ${c.body ? `<div class="copy">${esc(c.body)}</div>` : ""}
         ${c.cta ? `<div class="note">Call to action: ${esc(ctaText(c.cta))}</div>` : ""}
         <div class="metrics">${keys
-          .map((k) => `<div class="metric ${k === c.goal ? "goal" : ""}" title="${esc(METRICS[k].tip)}"><span class="l">${METRICS[k].label}</span><span class="v ${tone(k, c[k], c, meds)}">${k === "spend" ? fmt.money(c[k]) : METRICS[k].f(c[k])}</span></div>`)
+          .map((k) => `<div class="metric ${k === c.goal ? "goal" : ""}" title="${esc(METRICS[k].tip)}"><span class="l">${METRICS[k].label}</span><span class="v ${tone(k, c[k], c, meds)}">${mval(k, c[k], c.currency)}</span></div>`)
           .join("")}</div>
+        <div class="controls">
+          <button type="button" class="btn btn-primary" data-roast-one>ROAST this creative</button>
+          ${roastBadge(c)}
+        </div>
         ${links ? `<div class="links">${links}</div>` : ""}
         <p class="note">Goal metric: ${GOAL_LABEL[c.goal]}, highlighted. Green or red means at least 25% better or worse than the median of creatives shown. Blank is ${DASH}.</p>
       </div>
     </div>`;
   dlg.showModal();
+  dlg.querySelector("[data-roast-one]").onclick = () => {
+    dlg.close();
+    openAnalysis(client, () => current, { tab: "roast", selected: new Set([c.key]) });
+  };
 }

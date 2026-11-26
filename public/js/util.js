@@ -24,24 +24,25 @@ export function save(key, value) {
 
 // ---------- formatting (blank or unknown is a long dash, never 0) ----------
 export const DASH = "—";
-let currency = null;
-export const setCurrency = (c) => (currency = c);
 const WHOLE = new Set(["JPY", "VND", "IDR", "KRW"]);
+const withCur = (cur, n) => (cur ? `${cur} ${n}` : n);
 
 export const fmt = {
-  money(v, { compact = false } = {}) {
+  // Money with its currency: "SGD 1,234.56" (whole numbers for JPY, VND, IDR, KRW).
+  money(v, cur, { compact = false } = {}) {
     if (v == null || !Number.isFinite(v)) return DASH;
-    const whole = currency && WHOLE.has(currency);
-    const n = compact && Math.abs(v) >= 100000
-      ? fmt.count(v)
+    const whole = cur && WHOLE.has(cur);
+    // Compact (cards): "SGD 4.6K", "MYR 1.2M".
+    const n = compact && Math.abs(v) >= 1000
+      ? Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : `${(v / 1e3).toFixed(1)}K`
       : v.toLocaleString("en-US", { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 });
-    return currency ? `${currency} ${n}` : n;
+    return withCur(cur, n);
   },
   // Unit costs: 2 decimals under 100, whole above.
-  cost(v) {
+  cost(v, cur) {
     if (v == null || !Number.isFinite(v)) return DASH;
-    const whole = (currency && WHOLE.has(currency)) || v >= 100;
-    return v.toLocaleString("en-US", { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 });
+    const whole = (cur && WHOLE.has(cur)) || v >= 100;
+    return withCur(cur, v.toLocaleString("en-US", { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 }));
   },
   count(v) {
     if (v == null || !Number.isFinite(v)) return DASH;
@@ -66,20 +67,31 @@ export const fmt = {
   },
 };
 
+// Formats a metric value; money metrics get the currency.
+export function mval(key, v, cur, { compact = false, noCur = false } = {}) {
+  const m = METRICS[key];
+  if (!m) return v ?? DASH;
+  const c = noCur ? null : cur;
+  if (key === "spend" || key === "conversionValue") return fmt.money(v, c, { compact });
+  if (m.money) return fmt.cost(v, c);
+  return m.f(v);
+}
+
 // Metric registry: label, formatter, whether lower is better, tooltip.
 export const METRICS = {
-  spend: { label: "Spend", f: (v) => fmt.money(v), tip: "Amount spent in the date range." },
+  spend: { label: "Spend", money: true, f: (v) => fmt.money(v), tip: "Amount spent in the date range, in the market's currency." },
+  conversionValue: { label: "Conv. value", money: true, f: (v) => fmt.money(v), tip: "Conversion value, in the market's currency." },
   impressions: { label: "Impr.", f: fmt.count, tip: "Times the ad was shown." },
   clicks: { label: "Clicks", f: fmt.count, tip: "All clicks on the ad." },
   ctr: { label: "CTR", f: (v) => fmt.pct(v), up: true, tip: "Clicks divided by impressions." },
-  cpm: { label: "CPM", f: fmt.cost, low: true, tip: "Cost per 1,000 impressions." },
-  cpc: { label: "CPC", f: fmt.cost, low: true, tip: "Cost per click." },
+  cpm: { label: "CPM", money: true, f: fmt.cost, low: true, tip: "Cost per 1,000 impressions." },
+  cpc: { label: "CPC", money: true, f: fmt.cost, low: true, tip: "Cost per click." },
   landingPageViews: { label: "LPV", f: fmt.count, tip: "Landing page views." },
-  cplv: { label: "CPLV", f: fmt.cost, low: true, tip: "Cost per landing page view." },
+  cplv: { label: "CPLV", money: true, f: fmt.cost, low: true, tip: "Cost per landing page view." },
   conversions: { label: "Conv.", f: fmt.count, tip: "Conversions, using each ad account's own conversion setup." },
-  cpa: { label: "CPA", f: fmt.cost, low: true, tip: "Cost per conversion." },
+  cpa: { label: "CPA", money: true, f: fmt.cost, low: true, tip: "Cost per conversion." },
   roas: { label: "ROAS", f: fmt.x, up: true, tip: "Conversion value divided by spend." },
-  cpv: { label: "CPV", f: fmt.cost, low: true, tip: "Cost per ThruPlay (Meta) or 6-second view (TikTok)." },
+  cpv: { label: "CPV", money: true, f: fmt.cost, low: true, tip: "Cost per ThruPlay (Meta) or 6-second view (TikTok)." },
   hookRate: { label: "Hook", f: (v) => fmt.pct(v, 1), up: true, tip: "Share of impressions that watched 2 to 3 seconds." },
   holdRate: { label: "Hold", f: (v) => fmt.pct(v, 1), up: true, tip: "Share of hooked viewers who watched to ThruPlay (Meta) or 6 seconds (TikTok)." },
 };

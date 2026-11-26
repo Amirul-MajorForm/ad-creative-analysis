@@ -5,7 +5,7 @@
 // and TikTok Ads (ttads). Only additive metrics are requested; ratios such as
 // CTR, CPM and ROAS are computed here so they stay correct when rows are
 // merged (e.g. after a date range is split on timeout).
-import { marketFor, goalFor, statusFor } from "./classify.js";
+import { marketFor, marketsIn, goalFor, statusFor, MARKET_CURRENCY } from "./classify.js";
 
 export const PLATFORMS = {
   fads: {
@@ -27,6 +27,8 @@ export const PLATFORMS = {
       "ad_creative_link_url",
       "ad_creative_video_permalink_url",
       "ad_preview_shareable_link",
+      "ad_creative_video_url",
+      "account_currency",
     ],
     metrics: [
       "spend",
@@ -42,7 +44,8 @@ export const PLATFORMS = {
     ],
     normalize(r) {
       const objectType = (r.ad_creative_object_type || "").toUpperCase();
-      const isVideo = objectType === "VIDEO" || !!r.ad_creative_video_permalink_url;
+      // "SHARE" ads can be videos too: a video file URL is the reliable signal.
+      const isVideo = objectType === "VIDEO" || !!r.ad_creative_video_url || !!r.ad_creative_video_permalink_url;
       return {
         adId: r.ad_id,
         adName: r.ad_name,
@@ -55,7 +58,8 @@ export const PLATFORMS = {
         // image_url is full size for image ads; thumbnail_url covers video ads
         thumbnailUrl: r.ad_creative_image_url || r.ad_creative_thumbnail_url || null,
         videoUrl: r.ad_creative_video_permalink_url || null,
-        playableVideoUrl: null, // Meta returns a permalink, not a playable file
+        playableVideoUrl: r.ad_creative_video_url || null,
+        nativeCurrency: r.account_currency || null,
         previewUrl: r.ad_preview_shareable_link || null,
         headline: r.ad_creative_title || "",
         body: r.ad_creative_body || "",
@@ -88,6 +92,7 @@ export const PLATFORMS = {
       "video_duration",
       "ad_text",
       "ad_landing_page_url",
+      "advertiser_currency",
     ],
     metrics: [
       "spend",
@@ -114,6 +119,7 @@ export const PLATFORMS = {
         thumbnailUrl: r.video_cover_url || null,
         videoUrl: r.video_preview_url || null,
         playableVideoUrl: r.video_preview_url || null,
+        nativeCurrency: r.advertiser_currency || null,
         previewUrl: r.video_preview_url || null,
         videoDuration: num(r.video_duration) || null,
         headline: "",
@@ -206,11 +212,9 @@ export function sumAds(ads) {
   return withRatios(out);
 }
 
-// Fetch every ad that delivered in the date range for one account.
-export async function fetchAccountAds(tmr, { connectorId, account, dateRange, priority = "high" }) {
+// Runs one ads query for an account, optionally converting money to `currency`.
+async function queryAccount(tmr, connectorId, account, dateRange, priority, currency) {
   const platform = PLATFORMS[connectorId];
-  if (!platform) throw new Error(`Unsupported connector: ${connectorId}`);
-
   const body = {
     // The data endpoint expects connector-prefixed account IDs.
     accounts: [`${connectorId}_${account.id}`],
@@ -219,8 +223,7 @@ export async function fetchAccountAds(tmr, { connectorId, account, dateRange, pr
     filters: [{ fieldId: "impressions", operator: "greaterThan", value: "0" }],
     sort: [{ fieldId: "spend", direction: "desc" }],
   };
-  // Convert all money to one currency so totals across accounts add up.
-  if (process.env.TMR_CURRENCY) body.dataOptions = { currency: process.env.TMR_CURRENCY };
+  if (currency) body.dataOptions = { currency };
   // Include paused and finished ads, not just active ones.
   if (connectorId === "fads") body.connectorReportOptions = { fads: { includeAllItems: true } };
 
@@ -244,19 +247,51 @@ export async function fetchAccountAds(tmr, { connectorId, account, dateRange, pr
       { priority }
     );
   }
+  return mergeRows(rowSets, connectorId).map((row) => platform.normalize(row));
+}
 
-  return mergeRows(rowSets, connectorId).map((row) => toAd(connectorId, account, platform.normalize(row)));
+// Fetch every ad that delivered in the date range for one account, with
+// money in each ad's market currency (MY ads in MYR, SG ads in SGD), even
+// when the account bills in another currency. TMR_CURRENCY forces one
+// currency for everything instead.
+export async function fetchAccountAds(tmr, { connectorId, account, dateRange, priority = "high" }) {
+  if (!PLATFORMS[connectorId]) throw new Error(`Unsupported connector: ${connectorId}`);
+  const forced = process.env.TMR_CURRENCY || null;
+  const nameMarkets = marketsIn(account.name);
+  const base = forced || (nameMarkets.length === 1 ? MARKET_CURRENCY[nameMarkets[0]] || null : null);
+
+  const rows = await queryAccount(tmr, connectorId, account, dateRange, priority, base);
+  const ads = rows.map((n) => toAd(connectorId, account, { ...n, currency: base || n.nativeCurrency || null }));
+  if (forced) return ads;
+
+  // Ads whose market currency differs from what we fetched in (e.g. MY
+  // campaigns in an SGD-billed regional account): fetch again converted.
+  const needed = new Set(
+    ads.map((a) => MARKET_CURRENCY[a.market]).filter((c, i) => c && c !== ads[i].currency)
+  );
+  for (const cur of needed) {
+    const converted = new Map((await queryAccount(tmr, connectorId, account, dateRange, priority, cur)).map((n) => [n.adId, n]));
+    ads.forEach((a, i) => {
+      if (MARKET_CURRENCY[a.market] !== cur || a.currency === cur) return;
+      const c = converted.get(a.adId);
+      if (!c) return;
+      ads[i] = withRatios({ ...a, spend: c.spend, conversionValue: c.conversionValue, currency: cur });
+    });
+  }
+  return ads;
 }
 
 export function toAd(connectorId, account, normalized) {
   const accountName = (account.name || "").trim();
+  const market = marketFor(normalized.campaignName, accountName);
   return withRatios({
     platform: connectorId,
     platformLabel: PLATFORMS[connectorId].label,
     accountId: account.id,
     accountName,
     ...normalized,
-    market: marketFor(normalized.campaignName, accountName),
+    currency: normalized.currency || normalized.nativeCurrency || null,
+    market,
     goal: goalFor(normalized.campaignName, normalized.objective),
     status: statusFor(normalized.rawStatus),
   });

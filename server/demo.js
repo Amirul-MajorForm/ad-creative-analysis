@@ -1,6 +1,7 @@
 // Synthetic data for DEMO_MODE, so the dashboard can be tried without a
 // Two Minute Reports API key. Nothing here is real client data.
 import { toAd } from "./platforms.js";
+import { MARKET_CURRENCY } from "./classify.js";
 
 export const DEMO_ACCOUNTS = [
   { id: "act_1000000001", name: "Brightleaf Singapore", connectorId: "fads" },
@@ -54,13 +55,15 @@ export function demoAccountAds(account, range) {
     `${market}_${platformName}_${brand}_Consideration_CPLV_Traffic_2026`,
     `${market}_${platformName}_${brand}_Awareness_CPM_Reach_2026`,
   ];
+  // Demo amounts are generated in SGD; convert MY to MYR at a fixed demo rate.
+  const fx = market === "MY" ? 3.2 : 1;
   return CONCEPTS.filter(([, f]) => !isTikTok || f === "video").map(([name, format, body, color, len], i) => {
     const q = 0.4 + rand() * 1.6; // creative quality
     const impressions = Math.round((60000 + rand() * 900000) * scale) + 500;
     const ctr = 0.005 * q + rand() * 0.006;
     const clicks = Math.round(impressions * ctr);
     const conversions = Math.round(clicks * 0.03 * q * (0.6 + rand() * 0.8));
-    const spend = Math.round(impressions * (3 + rand() * 4)) / 1000;
+    const spend = (Math.round(impressions * (3 + rand() * 4)) / 1000) * fx;
     const hookViews = format === "video" ? Math.round(impressions * (0.12 + 0.12 * q + rand() * 0.1)) : 0;
     const status = i % 7 === 3 ? "PAUSED" : i % 11 === 5 ? "ARCHIVED" : isTikTok ? "ENABLE" : "ACTIVE";
     return toAd(account.connectorId, account, {
@@ -74,7 +77,7 @@ export function demoAccountAds(account, range) {
       format,
       thumbnailUrl: thumb(name, color),
       videoUrl: null,
-      playableVideoUrl: null,
+      playableVideoUrl: format === "video" ? "/demo/sample.mp4" : null,
       previewUrl: null,
       videoDuration: len || null,
       headline: format === "video" || isTikTok ? "" : "Shop the range",
@@ -86,7 +89,8 @@ export function demoAccountAds(account, range) {
       clicks,
       linkClicks: Math.round(clicks * 0.75),
       conversions,
-      conversionValue: Math.round(conversions * (25 + rand() * 30) * 100) / 100,
+      conversionValue: Math.round(conversions * (25 + rand() * 30) * 100 * fx) / 100,
+      currency: MARKET_CURRENCY[market],
       landingPageViews: Math.round(clicks * (0.5 + 0.2 * q)),
       hookViews,
       holdViews: Math.round(hookViews * (0.1 + 0.15 * q + rand() * 0.1)),

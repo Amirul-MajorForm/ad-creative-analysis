@@ -4,12 +4,11 @@ import { TmrClient } from "./tmr.js";
 import { fetchAccountAds } from "./platforms.js";
 import { buildClients } from "./clients.js";
 import { getCached, setCached } from "./cache.js";
-import { GOALS } from "./classify.js";
+import { GOALS, MARKET_CURRENCY, MIN_SPEND } from "./classify.js";
 import { DEMO_ACCOUNTS, DEMO_TMR_CLIENTS, demoAccountAds } from "./demo.js";
 
 export const DEMO = process.env.DEMO_MODE === "1" || !process.env.TMR_API_KEY;
 const tmr = DEMO ? null : new TmrClient({ apiKey: process.env.TMR_API_KEY, teamId: process.env.TMR_TEAM_ID });
-const HOME_MIN_SPEND = Number(process.env.HOME_MIN_SPEND) || 200;
 
 export const today = () => new Date().toISOString().slice(0, 10);
 export const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
@@ -51,7 +50,7 @@ export async function getClient(id) {
 // ---------- ads ----------
 // Returns { ads, fetchedAt } for one account and date range.
 export async function getAccountAds(account, range, { refresh = false, priority = "high" } = {}) {
-  const key = `ads:v2:${account.connectorId}:${account.id}:${range.startDate}:${range.endDate}`;
+  const key = `ads:v3:${account.connectorId}:${account.id}:${range.startDate}:${range.endDate}`;
   const cached = refresh ? null : await getCached(key);
   if (cached) return { ads: cached.value, fetchedAt: cached.savedAt };
   const ads = DEMO
@@ -69,13 +68,20 @@ const median = (xs) => {
   return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 };
 
+export function minSpendFor(market) {
+  const cur = MARKET_CURRENCY[market] || "SGD";
+  if (cur === "SGD" && Number(process.env.HOME_MIN_SPEND)) return { currency: cur, amount: Number(process.env.HOME_MIN_SPEND) };
+  return { currency: cur, amount: MIN_SPEND[cur] ?? 200 };
+}
+
 export function rankAds(ads, market) {
+  const min = minSpendFor(market).amount;
   // Compare each ad with the median of its own account and goal metric, so
   // clients with different goals compare fairly.
-  const pool = ads.filter((a) => a.market === market && a.spend >= HOME_MIN_SPEND && a[a.goal] != null);
+  const pool = ads.filter((a) => a.market === market && a.spend >= (a.currency === minSpendFor(market).currency ? min : MIN_SPEND[a.currency] ?? min) && a[a.goal] != null);
   const groups = new Map();
   for (const a of pool) {
-    const k = `${a.platform}:${a.accountId}:${a.goal}`;
+    const k = `${a.platform}:${a.accountId}:${a.goal}:${a.currency}`;
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(a);
   }
@@ -102,7 +108,7 @@ const homeJobs = new Map();
 
 // Returns { status: "ready", ... } or { status: "loading", done, total }.
 export async function getHome(market, range) {
-  const key = `home:v2:${market}:${range.startDate}:${range.endDate}`;
+  const key = `home:v3:${market}:${range.startDate}:${range.endDate}`;
   const cached = await getCached(key);
   if (cached) return { status: "ready", asOf: cached.savedAt, ...cached.value };
   let job = homeJobs.get(key);

@@ -1,5 +1,5 @@
 // Homepage: greeting, then the top 3 and bottom 3 ads in a market.
-import { $, esc, fmt, api, GOAL_LABEL, MARKET_NAMES, platformBadge, load, save } from "./util.js";
+import { $, esc, fmt, mval, api, GOAL_LABEL, MARKET_NAMES, platformBadge, load, save } from "./util.js";
 import { state, topbar, href, clientById } from "./core.js";
 import { adMock, wireAdMocks } from "./admock.js";
 
@@ -118,7 +118,7 @@ function slot(ad, i, good) {
   const client = clientById(ad.clientId);
   const goal = GOAL_LABEL[ad.goal];
   const v = ad[ad.goal];
-  const value = ad.goal === "roas" ? fmt.x(v) : `${state.config.currency ? state.config.currency + " " : ""}${fmt.cost(v)}`;
+  const value = mval(ad.goal, v, ad.currency);
   const delta = Math.abs(ad.delta);
   const lowGood = ad.goal !== "roas";
   const dir = ad.delta < 0 ? (lowGood ? "below" : "below") : "above";
@@ -136,7 +136,7 @@ function slot(ad, i, good) {
         <span class="pill ${good ? "pill-good" : "pill-bad"}">${fmt.share(delta)} ${dir} median</span>
       </div>
       <span class="note" title="${esc(ad.adName)}" style="color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(ad.adName)}</span>
-      <span class="note">${fmt.money(ad.spend)} spent · ${ad.goal === "roas" || ad.goal === "cpa" ? `${fmt.count(ad.conversions)} conversions` : ad.goal === "cplv" ? `${fmt.count(ad.landingPageViews)} landing page views` : `${fmt.count(ad.impressions)} impressions`} · ${esc(ad.accountName)}</span>
+      <span class="note">${fmt.money(ad.spend, ad.currency)} spent · ${ad.goal === "roas" || ad.goal === "cpa" ? `${fmt.count(ad.conversions)} conversions` : ad.goal === "cplv" ? `${fmt.count(ad.landingPageViews)} landing page views` : `${fmt.count(ad.impressions)} impressions`} · ${esc(ad.accountName)}</span>
       ${client ? `<a class="btn-link" style="font-size:12.5px;text-decoration:none" href="${href(client.id)}?market=${encodeURIComponent(market)}">${good ? "Scale it → open in Creatives" : "Review → pause or recut"}</a>` : ""}
     </div>
   </div>`;
@@ -149,10 +149,10 @@ function paint() {
   const section = (title, list, good, sub) => `
     <section class="card ${good ? "top-good" : "top-bad"}" aria-label="${esc(title)}">
       <div class="card-head"><h2 class="card-title">${esc(title)}</h2><span class="note">${esc(sub)}</span></div>
-      ${list.length ? `<div class="ads-row">${list.map((a, i) => slot(a, i, good)).join("")}</div>` : `<div class="empty" style="border:0;padding:12px">Not enough ${esc(name)} ads with ${fmt.money(data.minSpend)} or more spend in this period to rank.</div>`}
+      ${list.length ? `<div class="ads-row">${list.map((a, i) => slot(a, i, good)).join("")}</div>` : `<div class="empty" style="border:0;padding:12px">Not enough ${esc(name)} ads with ${fmt.money(data.minSpend, data.currency)} or more spend in this period to rank.</div>`}
     </section>`;
   body.innerHTML = `
     ${section(`Top 3 ads · ${market}`, data.top, true, "Best on their goal metric against their own account's median")}
-    ${section(`Bottom 3 ads · ${market}`, data.bottom, false, `Worst on their goal metric, among ads that spent ${fmt.money(data.minSpend)} or more`)}
-    <p class="note">Ranked on each ad's goal metric (from its campaign name or objective) against the median of its own account, so clients with different goals compare fairly. Ads under ${fmt.money(data.minSpend)} spend and accounts with fewer than 3 such ads are left out. ${fmt.date(data.range.startDate)} – ${fmt.date(data.range.endDate)}, from Two Minute Reports, ${fmt.ago(data.asOf)}. TikTok videos play in place; Meta videos open in Meta's preview.</p>`;
+    ${section(`Bottom 3 ads · ${market}`, data.bottom, false, `Worst on their goal metric, among ads that spent ${fmt.money(data.minSpend, data.currency)} or more`)}
+    <p class="note">Ranked on each ad's goal metric (from its campaign name or objective) against the median of its own account, so clients with different goals compare fairly. Money is in ${esc(data.currency)}. Ads under ${fmt.money(data.minSpend, data.currency)} spend and accounts with fewer than 3 such ads are left out. ${fmt.date(data.range.startDate)} – ${fmt.date(data.range.endDate)}, from Two Minute Reports, ${fmt.ago(data.asOf)}. Videos play in place.</p>`;
 }

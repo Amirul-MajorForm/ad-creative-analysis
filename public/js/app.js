@@ -1,5 +1,6 @@
 // MajorCanvas entry: loads config and clients, routes between views.
-import { $, api, esc, setCurrency, icon } from "./util.js";
+import { $, api, esc, icon } from "./util.js";
+import { resumeJobs } from "./jobs.js";
 import { state, parseRoute, clientById, applyAccent, setTheme, renderSidebar, href, go, loadTests, topbar } from "./core.js";
 import * as home from "./home.js";
 import * as creatives from "./creatives.js";
@@ -58,7 +59,6 @@ function route() {
 async function init() {
   try {
     state.config = await api("/api/config");
-    setCurrency(state.config.currency);
     const { clients, markets } = await api("/api/clients");
     state.clients = clients;
     state.markets = markets;
@@ -103,6 +103,7 @@ async function init() {
     img.replaceWith(ph);
   }, true);
 
+  resumeJobs();
   window.addEventListener("hashchange", route);
   route();
 }

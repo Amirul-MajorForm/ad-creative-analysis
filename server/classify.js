@@ -20,6 +20,18 @@ export const MARKET_NAMES = {
   SG: "Singapore", MY: "Malaysia", ID: "Indonesia", TH: "Thailand", PH: "Philippines", VN: "Vietnam",
   HK: "Hong Kong", TW: "Taiwan", JP: "Japan", KR: "Korea", AU: "Australia", REG: "Regional", OTHER: "Other",
 };
+// Each market's local currency. Money is shown in the market's currency
+// (TMR converts at its own daily rates) unless TMR_CURRENCY forces one.
+export const MARKET_CURRENCY = {
+  SG: "SGD", MY: "MYR", ID: "IDR", TH: "THB", PH: "PHP", VN: "VND",
+  HK: "HKD", TW: "TWD", JP: "JPY", KR: "KRW", AU: "AUD",
+};
+// Smallest spend for an ad to count in the homepage ranking, per currency
+// (about SGD 200 each). HOME_MIN_SPEND overrides it for SGD-priced markets.
+export const MIN_SPEND = {
+  SGD: 200, MYR: 650, IDR: 2400000, THB: 5200, PHP: 8700, VND: 3800000,
+  HKD: 1150, TWD: 4800, JPY: 23000, KRW: 210000, AUD: 230, USD: 150,
+};
 const CODE_BY_WORD = new Map(Object.entries(MARKETS).flatMap(([code, words]) => words.map((w) => [w, code])));
 
 function tokens(s) {

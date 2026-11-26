@@ -18,8 +18,34 @@ It follows MajorView's design language, in indigo instead of blue so the two app
   - Creatives in a test get a teal flask marker, and the **Creative tests** tab lists live and completed tests.
   - Each test shows the hypothesis, progress against time and budget, the leader on the goal metric, and how confident that result is (95% is the bar).
   - It also estimates the days still needed, shows each variant as the actual ad with its numbers, and has a button to ask Claude to read the test.
-- **Claude analysis.** A drawer that sends the chosen creatives (image, copy and results) to Claude. You get back a creative strategy: what's winning, what isn't, prioritised recommendations and five creative briefs. Every report is kept under **Saved reports**.
+- **Claude analysis.** A drawer with two tabs, for the market selected in the header:
+  - **Strategy**: sends the chosen creatives (images, copy and results; 3 frames each from the top 6 videos) to Claude for a creative strategy: what's winning, what isn't, prioritised recommendations and five creative briefs, written for that market.
+  - **ROAST score**: scores 1 to 5 creatives with the ROAST framework (below).
+  - Analyses run on the server. Minimise the drawer and they keep going in a dock at the bottom right, across pages and even if you close the tab. Every result is kept under **Saved reports**.
+- **Markets and currency.** Pick a market in the header (it opens on the client's biggest one). Money is shown in that market's currency, e.g. "MYR 1,234.56". When an account bills in another currency (an SGD account running MY campaigns), Two Minute Reports converts it. "All markets" shows spend per currency and doesn't compare costs across currencies.
 - **Dark mode**, a per-client accent colour, and a phone layout with a slide-in menu.
+
+### ROAST
+
+ROAST by MajorForm (Rapid Output Assessment & Strategy Tool) scores creatives on two layers:
+
+- **Creative Power:** hook strength, emotional pull and brand linkage.
+- **Message Mechanics:** message clarity, audience fit and CTA logic.
+
+Claude scores each dimension from 1 to 10. MajorCanvas then works out the layer averages and the funnel-weighted ROAST score:
+
+| Objective | Creative Power | Message Mechanics |
+|---|---|---|
+| Reach, Video Views | 65% | 35% |
+| Traffic, or not set | 50% | 50% |
+| Purchase, Leads, Installs | 40% | 60% |
+
+Each ROAST also includes the quadrant, a diagnosis of dimensions scoring 7 or below (awareness stage and trust signals included), three rewritten headlines, a CTA and a visual direction. It also shows how the creative actually performed next to the prediction.
+
+- **Modes:** 1 creative gets a full ROAST. 2 or 3 are compared side by side. 4 or 5 are each scored on their own.
+- **Videos:** MajorCanvas sends 6 evenly spaced frames from the actual video file. Both Meta and TikTok provide the file through Two Minute Reports. If a platform doesn't, you can upload the video in the drawer.
+- **Context:** the objective (prefilled from the goal metric), target audience, brand and an optional focus question. These are remembered per client and market.
+- **Badges:** scored creatives show a ROAST badge on their card.
 
 ### Goal metrics and markets
 
@@ -74,7 +100,7 @@ npm run demo
 Railway detects Node from `package.json` and runs `npm start`; the server listens on the `PORT` Railway provides.
 
 1. **New Project** > **Deploy from GitHub repo**, pick this repository. Set the branch under **Settings > Source** if it isn't the default.
-2. **Variables:** `TMR_API_KEY`, `TMR_TEAM_ID`, `ANTHROPIC_API_KEY`, `TMR_CURRENCY` (e.g. `SGD`) and `DASHBOARD_PASSWORD`. Set the password: the Railway URL is public. Don't set `PORT`.
+2. **Variables:** `TMR_API_KEY`, `TMR_TEAM_ID`, `ANTHROPIC_API_KEY` and `DASHBOARD_PASSWORD`. Set the password: the Railway URL is public. Don't set `PORT`, and leave `TMR_CURRENCY` unset so each market shows its own currency.
 3. **Add Postgres** (project canvas > **+ New** > **Database** > **PostgreSQL**), then in your service's Variables add `DATABASE_URL` as a reference to the Postgres service's `DATABASE_URL`. Creative tests and saved reports are stored there.
 4. **Attach a volume** to the service (right-click the service > **Attach Volume**, mount path `/data`). The ad cache and `clients.json` live there, so the first load after a deploy stays fast.
 5. **Settings > Networking > Generate Domain** for the URL. Optionally set the healthcheck path to `/healthz`.
@@ -95,7 +121,10 @@ browser (public/js)  ──>  Express server (server/)  ──>  Two Minute Repo
 | `server/clients.js` | Groups accounts into clients. |
 | `server/data.js` | Cached ad loading and the homepage ranking job. |
 | `server/experiments.js` | Creative test results and the confidence calculation (a two-proportion test on the goal metric's underlying rate, e.g. conversions per click for CPA). |
-| `server/analysis.js` | Builds the Claude requests and streams the reports back. |
+| `server/analysis.js` | Builds the strategy and test-read requests to Claude. |
+| `server/roast.js` | ROAST: prompts, JSON schemas, scoring maths. |
+| `server/media.js` | Video frames and image compression with ffmpeg (bundled via `ffmpeg-static`, so nothing to install on Railway). |
+| `server/jobs.js` | Runs Claude work in the background and lets the page poll for progress. |
 | `server/store.js` | Saves tests and reports in Postgres or a JSON file. |
 | `public/js/*` | The app, as plain ES modules with no build step. |
 
@@ -105,7 +134,8 @@ Each client loads one query per ad account, so a client with 20 accounts takes a
 
 | | Meta (`fads`) | TikTok (`ttads`) |
 |---|---|---|
-| Preview | `ad_creative_image_url` or `ad_creative_thumbnail_url`, `ad_preview_shareable_link` | `video_cover_url`, `video_preview_url` (plays in place) |
+| Preview | `ad_creative_image_url` or `ad_creative_thumbnail_url`, `ad_creative_video_url` (video file), `ad_preview_shareable_link` | `video_cover_url`, `video_preview_url` (video file) |
+| Currency | `account_currency` | `advertiser_currency` |
 | Copy | `ad_creative_title`, `ad_creative_body`, `ad_creative_call_to_action_type` | `ad_text` |
 | Objective / status | `campaign_objective`, `ad_effective_status` | `campaign_objective_type`, `ad_operation_status` |
 | Conversions / value | `conversions`, `conversion_values` | `conversion`, `total_purchase_value` |
@@ -116,8 +146,9 @@ Each client loads one query per ad account, so a client with 20 accounts takes a
 ## Things to know
 
 - **Preview links expire.** Meta and TikTok image links are signed and expire after a few days. If one breaks, press refresh.
-- **Meta videos don't play inside the page.** TMR gives a cover image and a link for them, not the video file. TikTok videos do play.
-- **Claude sees video ads as their cover frame**, plus copy and retention numbers, and says so when that limits a conclusion.
+- **Videos play inside the page** for both Meta and TikTok, and video links expire like images do.
+- **Running analyses live in server memory.** A redeploy stops any that are still running; finished ones are already saved.
+- **Exchange rates are Two Minute Reports'.** Converted amounts can differ slightly from what the ad platform bills.
 - **Confidence on cost metrics is an approximation.** A cost metric such as CPA also depends on price, so the test uses its underlying rate (conversions per click). CPM goals get no significance test.
 
 ## Tests

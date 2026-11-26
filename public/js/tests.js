@@ -1,5 +1,5 @@
 // Creative tests: list, detail with results, and the add-to-test dialog.
-import { $, esc, fmt, api, METRICS, GOAL_LABEL, lowerIsBetter, platformBadge, icon, toast } from "./util.js";
+import { $, esc, fmt, mval, api, METRICS, GOAL_LABEL, lowerIsBetter, platformBadge, icon, toast } from "./util.js";
 import { state, loadTests, topbar, href, go, renderSidebar } from "./core.js";
 import { adMock, wireAdMocks } from "./admock.js";
 import { openAnalysis } from "./analysis.js";
@@ -159,13 +159,15 @@ function detail(t, r) {
   if (!data) return `${head}<p class="progress-line">Loading results for the test dates…</p><div class="variants">${'<div class="skel" style="height:520px"></div>'.repeat(Math.min(3, t.variants.length))}</div>`;
 
   const label = GOAL_LABEL[goal];
+  const curs = [...new Set(data.variants.filter((v) => v.total).map((v) => v.total.currency))];
+  const cur = curs.length === 1 ? curs[0] : null;
   const leader = data.variants.find((v) => v.label === data.leader);
   const runner = data.variants.filter((v) => v.value != null && v.label !== data.leader)[0];
   let box;
   if (!data.leader) {
     box = `<div class="callout edge-warn"><span class="label">Too early</span><span class="big">Not enough data yet</span><p>At least two variants need spend and a ${esc(label)} inside the test dates.</p></div>`;
   } else {
-    const fmtGoal = (v) => (goal === "roas" ? fmt.x(v) : fmt.cost(v));
+    const fmtGoal = (v) => mval(goal, v, cur);
     const conf = data.confidence != null ? `Confidence ${Math.round(data.confidence * 100)}% (aim for 95%).` : `No significance test for ${esc(label)}; compare with care.`;
     const more = !data.conclusive && data.daysMore ? ` About ${data.daysMore} more day${data.daysMore > 1 ? "s" : ""} at the current spend.` : "";
     box = `<div class="callout ${data.conclusive ? "edge-good" : "edge-warn"}">
@@ -179,7 +181,7 @@ function detail(t, r) {
   const paceState = budget == null ? "" : budget > pct + 0.15 ? "bad" : budget < pct - 0.15 ? "warn" : "good";
   const progress = `<div class="callout">
       <span class="label">Progress</span>
-      <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-2);gap:8px;flex-wrap:wrap"><span>Day ${data.elapsedDays} of ${data.totalDays}</span><span>${fmt.money(data.spent)} spent${t.budget ? ` of ${fmt.money(t.budget)} budget` : ""}</span></div>
+      <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-2);gap:8px;flex-wrap:wrap"><span>Day ${data.elapsedDays} of ${data.totalDays}</span><span>${cur ? fmt.money(data.spent, cur) : "Mixed currencies"} spent${t.budget ? ` of ${fmt.money(t.budget, cur)} budget` : ""}</span></div>
       <div class="pace" role="img" aria-label="${Math.round((budget ?? pct) * 100)}% ${budget != null ? "of budget spent" : "of the test time elapsed"}, ${Math.round(pct * 100)}% of time elapsed">
         <div class="fill" style="width:${Math.round((budget ?? pct) * 100)}%;${paceState === "bad" ? "background:var(--bad)" : paceState === "warn" ? "background:var(--warn)" : budget == null ? "background:var(--accent)" : ""}"></div>
         <div class="tick" style="left:${Math.round(pct * 100)}%"></div>
@@ -205,7 +207,7 @@ function detail(t, r) {
           .map((k) => {
             const other = data.variants.filter((x) => x !== v && x.total?.[k] != null).map((x) => x.total[k]);
             const best = other.length && v.total[k] != null && (lowerIsBetter(k) ? v.total[k] < Math.min(...other) : METRICS[k].up ? v.total[k] > Math.max(...other) : false);
-            return `<div class="metric ${k === goal ? "goal" : ""}"><span class="l">${METRICS[k].label}</span><span class="v ${best ? "good" : ""}">${k === "spend" ? fmt.money(v.total[k], { compact: true }) : METRICS[k].f(v.total[k])}</span></div>`;
+            return `<div class="metric ${k === goal ? "goal" : ""}"><span class="l">${METRICS[k].label}</span><span class="v ${best ? "good" : ""}">${mval(k, v.total[k], v.total.currency, { compact: true })}</span></div>`;
           })
           .join("")}</div>` : `<p class="note">No delivery in the test dates yet.</p>`}
       </div>`;
@@ -264,7 +266,7 @@ export async function openAddToTest(cl, creatives, onDone) {
               <label class="field"><span>Goal metric</span><select class="select" name="goal">${Object.entries(GOAL_LABEL).map(([k, l]) => `<option value="${k}" ${k === goal ? "selected" : ""}>${l}</option>`).join("")}</select></label>
               <label class="field"><span>Start</span><input class="input" type="date" name="startDate" value="${today}" required></label>
               <label class="field"><span>End</span><input class="input" type="date" name="endDate" value="${in14}" required></label>
-              <label class="field"><span>Budget (optional)</span><input class="input" type="number" min="0" step="1" name="budget" placeholder="${esc(state.config.currency || "")}"></label>
+              <label class="field"><span>Budget (optional)</span><input class="input" type="number" min="0" step="1" name="budget" placeholder="${esc(creatives[0]?.currency || "")}"></label>
             </div>
             <p class="note">Set the start to when the variants began running if they're already live. Only delivery between these dates counts. Saved in MajorCanvas for the whole team; your ads in Meta and TikTok are not changed.</p>`}
           <div class="error-panel" id="test-error" hidden></div>

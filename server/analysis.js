@@ -5,10 +5,14 @@
 // creatives, and a read of one creative test.
 import Anthropic from "@anthropic-ai/sdk";
 import { GOALS, MARKET_NAMES } from "./classify.js";
+import { videoFrames, compressedImage } from "./media.js";
 
 const MODEL = process.env.ANALYSIS_MODEL || "claude-opus-5-5";
 const EFFORT = process.env.ANALYSIS_EFFORT || "high";
 const MAX_IMAGES = Number(process.env.ANALYSIS_MAX_IMAGES) || 24;
+// Top videos get frames from through the video instead of just the cover.
+const VIDEO_CREATIVES = Number(process.env.ANALYSIS_VIDEO_CREATIVES ?? 6);
+const FRAMES_PER_VIDEO = 3;
 const MAX_IMAGE_BYTES = 4.5 * 1024 * 1024; // API limit is 5MB per image
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
 
@@ -64,7 +68,7 @@ Two to four concrete actions as a numbered list (e.g. keep running N days, scale
 Two follow-up test ideas, each with a hypothesis and the variable being tested.`;
 
 const fmt = {
-  money: (v, cur) => (v == null ? "-" : `${cur ? cur + " " : ""}${v.toFixed(2)}`),
+  money: (v, cur) => (v == null ? "-" : `${cur ? cur + " " : ""}${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`),
   pct: (v) => (v == null ? "-" : `${(v * 100).toFixed(2)}%`),
   int: (v) => (v == null ? "-" : Math.round(v).toLocaleString("en-US")),
   x: (v) => (v == null ? "-" : `${v.toFixed(2)}x`),
@@ -82,7 +86,9 @@ function median(values) {
   return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 }
 
-function benchmarks(ads, cur) {
+function benchmarks(ads) {
+  const currencies = [...new Set(ads.map((a) => a.currency).filter(Boolean))];
+  const cur = currencies.length === 1 ? currencies[0] : null;
   const sum = (k) => ads.reduce((s, a) => s + (a[k] || 0), 0);
   const spend = sum("spend");
   const impressions = sum("impressions");
@@ -90,7 +96,7 @@ function benchmarks(ads, cur) {
   const videos = ads.filter((a) => a.format === "video");
   const lines = [
     `Creatives: ${ads.length} (${videos.length} video)`,
-    `Total spend: ${fmt.money(spend, cur)}`,
+    currencies.length > 1 ? `Currencies: ${currencies.join(", ")} (costs are only comparable within one currency)` : `Total spend: ${fmt.money(spend, cur)}`,
     `Blended CTR: ${fmt.pct(impressions ? clicks / impressions : null)}`,
     `Median hook rate (video): ${fmt.pct(median(videos.map((a) => a.hookRate)))}`,
     `Median hold rate (video): ${fmt.pct(median(videos.map((a) => a.holdRate)))}`,
@@ -98,13 +104,15 @@ function benchmarks(ads, cur) {
   const goals = [...new Set(ads.map((a) => a.goal))];
   for (const g of goals) {
     const group = ads.filter((a) => a.goal === g);
-    const med = median(group.map((a) => a[g]));
+    const med = currencies.length > 1 && g !== "roas" ? null : median(group.map((a) => a[g]));
+    if (med == null && g !== "roas" && currencies.length > 1) continue;
     lines.push(`Median ${GOALS[g].label} among the ${group.length} creatives with goal ${GOALS[g].label}: ${g === "roas" ? fmt.x(med) : fmt.money(med, cur)}`);
   }
   return lines.join("\n");
 }
 
-function describeAd(ad, n, cur) {
+function describeAd(ad, n) {
+  const cur = ad.currency;
   const lines = [
     `[#${n}]${ad.variantLabel ? ` Variant ${ad.variantLabel} |` : ""} ${ad.platformLabel} | ${ad.format} | ${MARKET_NAMES[ad.market] || ad.market} | status: ${ad.status}`,
     `Creative name: ${ad.adName}`,
@@ -138,22 +146,55 @@ async function fetchImage(url) {
   }
 }
 
-async function buildContent(ads, { intro, notes, closing, cur }) {
-  // Images for the first (highest-spend) creatives only, to bound request size.
-  const images = await Promise.all(ads.map((a, i) => (i < MAX_IMAGES ? fetchImage(a.thumbnailUrl) : null)));
+// Media for one creative: frames for top videos, else one compressed image.
+async function mediaFor(ad, { frames }) {
+  if (frames && ad.format === "video" && ad.playableVideoUrl) {
+    try {
+      const v = await videoFrames(ad.playableVideoUrl, FRAMES_PER_VIDEO);
+      return { frames: v.frames, duration: v.duration };
+    } catch {
+      /* fall back to the cover */
+    }
+  }
+  const img = (await compressedImage(ad.thumbnailUrl).catch(() => null)) || (await fetchImage(ad.thumbnailUrl));
+  return img ? { image: img } : null;
+}
+
+async function buildContent(ads, { intro, notes, closing }) {
+  // Images for the first (highest-spend) creatives only, to bound request size;
+  // frames for the top few videos.
+  let videosLeft = VIDEO_CREATIVES;
+  const plan = ads.map((a, i) => {
+    const frames = a.format === "video" && a.playableVideoUrl && videosLeft-- > 0;
+    return i < MAX_IMAGES || frames ? { frames } : null;
+  });
+  const media = [];
+  for (let i = 0; i < ads.length; i += 4) {
+    media.push(...(await Promise.all(ads.slice(i, i + 4).map((a, j) => (plan[i + j] ? mediaFor(a, plan[i + j]) : null)))));
+  }
   const content = [
     {
       type: "text",
-      text: `${intro}\n\nBenchmarks for this set:\n${benchmarks(ads, cur)}\n\n` + (notes ? `Context from the team:\n${notes}\n\n` : "") + `Each creative follows: its image (when available), then its details.`,
+      text: `${intro}\n\nBenchmarks for this set:\n${benchmarks(ads)}\n\n` + (notes ? `Context from the team:\n${notes}\n\n` : "") + `Each creative follows: its image or, for the top videos, frames from through the video in order, then its details.`,
     },
   ];
+  let imageCount = 0;
   ads.forEach((ad, i) => {
-    const img = images[i];
-    if (img) content.push({ type: "image", source: { type: "base64", ...img } });
-    content.push({ type: "text", text: describeAd(ad, i + 1, cur) + (img ? "" : "\n(No image available for this creative.)") });
+    const m = media[i];
+    if (m?.frames) {
+      m.frames.forEach((f, k) => {
+        content.push({ type: "text", text: `[#${i + 1}] frame ${k + 1} of ${m.frames.length} at ${f.at}s of ${m.duration}s:` });
+        content.push({ type: "image", source: { type: "base64", media_type: f.media_type, data: f.data } });
+      });
+      imageCount += m.frames.length;
+    } else if (m?.image) {
+      content.push({ type: "image", source: { type: "base64", ...m.image } });
+      imageCount++;
+    }
+    content.push({ type: "text", text: describeAd(ad, i + 1) + (m ? "" : "\n(No image available for this creative.)") });
   });
   content.push({ type: "text", text: closing });
-  return { content, imageCount: images.filter(Boolean).length };
+  return { content, imageCount };
 }
 
 async function stream(system, content, { onText, signal }) {
@@ -182,24 +223,27 @@ async function stream(system, content, { onText, signal }) {
   return message;
 }
 
-export async function analyzeCreatives(ads, { notes, onText, signal, currency }) {
+export async function analyzeCreatives(ads, { notes, onText, signal, market }) {
+  const where = market ? `in ${MARKET_NAMES[market] || market}` : "across markets";
+  const cur = [...new Set(ads.map((a) => a.currency).filter(Boolean))];
   const { content, imageCount } = await buildContent(ads, {
-    intro: `Here are ${ads.length} ad creatives, ordered by spend (highest first).`,
+    intro: `Here are ${ads.length} ad creatives that ran ${where}, ordered by spend (highest first).` +
+      (market ? ` Write for this market: its audience, language and culture. Money is in ${cur.join(", ") || "the account currency"}.` : " Where markets differ, say so."),
     notes,
     closing: "Write the creative strategy report now, following the structure in your instructions.",
-    cur: currency,
   });
   const message = await stream(STRATEGY_PROMPT, content, { onText, signal });
   return { model: message.model, imageCount };
 }
 
-export async function analyzeTest(test, results, variantAds, { notes, onText, signal, currency }) {
+export async function analyzeTest(test, results, variantAds, { notes, onText, signal }) {
   const stats = [
     `Test: ${test.name}`,
     `Variable tested: ${test.variable}`,
     `Hypothesis: ${test.hypothesis || "(none given)"}`,
     `Goal metric: ${GOALS[results.goal].label}`,
     `Dates: ${test.startDate} to ${test.endDate} (day ${results.elapsedDays} of ${results.totalDays})`,
+    `Market(s): ${[...new Set(variantAds.map((a) => MARKET_NAMES[a.market] || a.market))].join(", ")}`,
     `Leader: ${results.leader ? `Variant ${results.leader}` : "none yet"}${results.gap != null ? `, ${(results.gap * 100).toFixed(1)}% better on ${GOALS[results.goal].label}` : ""}`,
     results.confidence != null
       ? `Confidence the leader is really better: ${(results.confidence * 100).toFixed(1)}% (two-proportion test on ${results.rateLabel}; 95% is the bar)`
@@ -210,7 +254,6 @@ export async function analyzeTest(test, results, variantAds, { notes, onText, si
     intro: `Read this creative test.\n\n${stats}`,
     notes,
     closing: "Write the test read-out now, following the structure in your instructions.",
-    cur: currency,
   });
   const message = await stream(TEST_PROMPT, content, { onText, signal });
   return { model: message.model, imageCount };
