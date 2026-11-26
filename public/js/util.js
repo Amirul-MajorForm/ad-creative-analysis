@@ -110,6 +110,16 @@ export const median = (xs) => {
   return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 };
 
+// ---------- creative names ----------
+// Show the part after "Prospecting_" or "Retargeting_":
+// "Video_1026_61s_Prospecting_Crazy Rich Flavour 741640" -> "Crazy Rich Flavour 741640".
+// Other names are shown in full. The full name stays in tooltips and details.
+export function shortName(name) {
+  const full = String(name ?? "").trim();
+  const m = full.match(/(?:^|[_\s-])(?:prospecting|retargeting)[_\s-]+(.+)$/i);
+  return m && m[1].trim() ? m[1].trim() : full;
+}
+
 // ---------- video ----------
 // Videos stream through the server (/api/video), which handles expired links.
 export const videoSrc = (key) => `/api/video?k=${encodeURIComponent(key)}`;

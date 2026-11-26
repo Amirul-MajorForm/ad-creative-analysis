@@ -1,5 +1,5 @@
 // Homepage: greeting, then the top 3 and bottom 3 ads in a market.
-import { $, esc, fmt, mval, api, GOAL_LABEL, MARKET_NAMES, platformBadge, load, save } from "./util.js";
+import { $, esc, fmt, mval, api, shortName, GOAL_LABEL, MARKET_NAMES, platformBadge, load, save } from "./util.js";
 import { state, topbar, href, clientById } from "./core.js";
 import { adMock, wireAdMocks } from "./admock.js";
 
@@ -135,7 +135,7 @@ function slot(ad, i, good) {
         <span class="big num">${goal} ${value}</span>
         <span class="pill ${good ? "pill-good" : "pill-bad"}">${fmt.share(delta)} ${dir} median</span>
       </div>
-      <span class="note" title="${esc(ad.adName)}" style="color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(ad.adName)}</span>
+      <span class="note" title="${esc(ad.adName)}" style="color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(shortName(ad.adName))}</span>
       <span class="note">${fmt.money(ad.spend, ad.currency)} spent · ${ad.goal === "roas" || ad.goal === "cpa" ? `${fmt.count(ad.conversions)} conversions` : ad.goal === "cplv" ? `${fmt.count(ad.landingPageViews)} landing page views` : `${fmt.count(ad.impressions)} impressions`} · ${esc(ad.accountName)}</span>
       ${client ? `<a class="btn-link" style="font-size:12.5px;text-decoration:none" href="${href(client.id)}?market=${encodeURIComponent(market)}">${good ? "Scale it → open in Creatives" : "Review → pause or recut"}</a>` : ""}
     </div>

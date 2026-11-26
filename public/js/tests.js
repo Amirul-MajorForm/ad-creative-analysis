@@ -1,5 +1,5 @@
 // Creative tests: list, detail with results, and the add-to-test dialog.
-import { $, esc, fmt, mval, api, METRICS, GOAL_LABEL, lowerIsBetter, platformBadge, icon, toast } from "./util.js";
+import { $, esc, fmt, mval, api, shortName, METRICS, GOAL_LABEL, lowerIsBetter, platformBadge, icon, toast } from "./util.js";
 import { state, loadTests, topbar, href, go, renderSidebar } from "./core.js";
 import { adMock, wireAdMocks } from "./admock.js";
 import { openAnalysis } from "./analysis.js";
@@ -202,7 +202,7 @@ function detail(t, r) {
           ${t.winner === v.label ? '<span class="pill pill-good">marked winner</span>' : ""}
         </div>
         ${adMock(ad, ad.brandName || client.name)}
-        <span class="note" title="${esc(snap.name || ad.adName || "")}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(snap.name || ad.adName || "")}${v.adKeys.length > 1 ? ` · ${v.adKeys.length} ads` : ""}</span>
+        <span class="note" title="${esc(snap.name || ad.adName || "")}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(shortName(snap.name || ad.adName || ""))}${v.adKeys.length > 1 ? ` · ${v.adKeys.length} ads` : ""}</span>
         ${v.total ? `<div class="metrics">${keys
           .map((k) => {
             const other = data.variants.filter((x) => x !== v && x.total?.[k] != null).map((x) => x.total[k]);
@@ -243,7 +243,7 @@ export async function openAddToTest(cl, creatives, onDone) {
             ${creatives
               .map((c, i) => `<div class="variant-pick">
                 ${c.thumbnailUrl ? `<img src="${esc(c.thumbnailUrl)}" alt="" referrerpolicy="no-referrer">` : '<span class="ph"></span>'}
-                <span class="n" title="${esc(c.adName)}">${esc(c.adName)}</span>
+                <span class="n" title="${esc(c.adName)}">${esc(shortName(c.adName))}</span>
                 <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)">Variant <input class="input" name="label-${i}" value="${esc(String.fromCharCode(65 + i))}" style="width:110px;padding:4px 8px" aria-label="Variant name for ${esc(c.adName)}" required></label>
               </div>`)
               .join("")}

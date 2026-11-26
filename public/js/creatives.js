@@ -1,5 +1,5 @@
 // Creatives view: headline callouts, KPI tiles, gallery and table.
-import { $, esc, fmt, mval, api, videoTag, METRICS, GOAL_LABEL, MARKET_NAMES, lowerIsBetter, median, platformBadge, icon, load, save, DASH } from "./util.js";
+import { $, esc, fmt, mval, api, videoTag, shortName, METRICS, GOAL_LABEL, MARKET_NAMES, lowerIsBetter, median, platformBadge, icon, load, save, DASH } from "./util.js";
 import { roastPill } from "./roastview.js";
 import { onJobsChange, jobsList } from "./jobs.js";
 import { state, loadAds, loadTests, testMarkers, topbar, rangeControls, rangeFor, getRangeSel, setRangeSel, href } from "./core.js";
@@ -197,7 +197,7 @@ export function mount(root, signal, cl, params) {
       ui.expanded.has(k) ? ui.expanded.delete(k) : ui.expanded.add(k);
       return paint();
     }
-    const th = t.closest("th[data-sort]");
+    const th = !t.closest("input, label") && t.closest("th[data-sort]");
     if (th) {
       const key = th.dataset.sort;
       ui.tableSort = { key, dir: ui.tableSort?.key === key ? -ui.tableSort.dir : lowerIsBetter(key) || key === "adName" ? 1 : -1 };
@@ -209,6 +209,11 @@ export function mount(root, signal, cl, params) {
   }, { signal });
 
   root.addEventListener("change", (e) => {
+    const all = e.target.closest("[data-pick-all]");
+    if (all) {
+      for (const k of all.dataset.pickAll.split(" ")) all.checked ? ui.selected.add(k) : ui.selected.delete(k);
+      return paint();
+    }
     const pick = e.target.closest("[data-pick]");
     if (pick) {
       pick.checked ? ui.selected.add(pick.dataset.pick) : ui.selected.delete(pick.dataset.pick);
@@ -549,7 +554,7 @@ function gallery(list, meds) {
         </div>
         <div class="tile-info">
           <div class="tile-name">
-            <span title="${esc(c.adName)}">${esc(c.adName)}</span>
+            <span title="${esc(c.adName)}">${esc(shortName(c.adName))}</span>
             ${c.badge === "winner" ? '<span class="pill pill-good">winner</span>' : c.badge === "loser" ? '<span class="pill pill-bad">loser</span>' : ""}
             ${statusPill(c)}
           </div>
@@ -600,7 +605,12 @@ function table(shown, all, meds) {
 
   return `<div class="table-wrap"><table class="data">
     <thead><tr>
-      <th class="name" data-sort="adName" aria-sort="${sortAttr("adName")}" scope="col">Creative${arrow("adName")}</th>
+      <th class="name" data-sort="adName" aria-sort="${sortAttr("adName")}" scope="col">
+        <span class="name-inner">
+          <label class="row-pick" title="Select all shown"><span class="sr-only">Select all shown creatives</span><input type="checkbox" data-pick-all="${esc(rows.map((c) => c.key).join(" "))}" ${rows.length && rows.every((c) => ui.selected.has(c.key)) ? "checked" : ""}></label>
+          <span>Creative${arrow("adName")}</span>
+        </span>
+      </th>
       <th class="left" data-sort="platformLabel" aria-sort="${sortAttr("platformLabel")}" scope="col">Platform${arrow("platformLabel")}</th>
       <th class="left" scope="col" data-sort="goal" aria-sort="${sortAttr("goal")}">Goal${arrow("goal")}</th>
       ${COLS.map((k) => `<th data-sort="${k}" aria-sort="${sortAttr(k)}" scope="col" title="${esc(METRICS[k].tip)}">${METRICS[k].label}${one && METRICS[k].money ? ` <span style="font-weight:500">(${esc(one)})</span>` : ""}${arrow(k)}</th>`).join("")}
@@ -616,9 +626,10 @@ function table(shown, all, meds) {
           : "";
         return `<tr class="${c.status === "ended" ? "ended" : ""}" data-open="${esc(c.key)}">
           <th class="name" scope="row"><div class="name-inner">
+            <label class="row-pick" title="Select"><span class="sr-only">Select ${esc(shortName(c.adName))}</span><input type="checkbox" data-pick="${esc(c.key)}" ${ui.selected.has(c.key) ? "checked" : ""}></label>
             ${c.adCount > 1 ? `<button type="button" class="chev" data-expand="${esc(c.key)}" aria-expanded="${open}" aria-label="Show the ${c.adCount} ads">${open ? "▾" : "▸"}</button>` : '<span style="width:20px;flex:none"></span>'}
             ${c.thumbnailUrl ? `<img src="${esc(c.thumbnailUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="ph"></span>'}
-            <span class="name-text"><span class="t"><span title="${esc(c.adName)}">${esc(c.adName)}</span>
+            <span class="name-text"><span class="t"><span title="${esc(c.adName)}">${esc(shortName(c.adName))}</span>
               ${c.badge === "winner" ? '<span class="pill pill-good">winner</span>' : c.badge === "loser" ? '<span class="pill pill-bad">loser</span>' : ""}
               ${statusPill(c)}${(() => { const r = c.adKeys.map((k) => roastScores[k]).find(Boolean); return r ? roastPill(r.score) : ""; })()}${c.test ? `<a class="pill pill-test" href="${href(client.id, "tests", c.test.test.id)}" title="${esc(c.test.test.name)}">${icon.flask(11, 2.2)}${esc(c.test.variant.label)}</a>` : ""}
             </span><span class="s">${esc(c.format)}${c.adCount > 1 ? ` · ${c.adCount} ads` : ""} · ${esc(c.campaignName)}</span></span>
@@ -658,7 +669,8 @@ function openDetail(key) {
           <div class="chips">${platformBadge(c.platform, c.platformLabel)}<span class="badge badge-soft">${esc(c.format)}</span><span class="badge badge-soft">${esc(MARKET_NAMES[c.market] || c.market)}</span>${statusPill(c)}</div>
           <button type="button" class="btn btn-close" data-close aria-label="Close">×</button>
         </div>
-        <h2 style="font-family:var(--display);font-size:20px;word-break:break-word">${esc(c.adName)}</h2>
+        <h2 style="font-family:var(--display);font-size:20px;word-break:break-word">${esc(shortName(c.adName))}</h2>
+        ${shortName(c.adName) !== c.adName ? `<div class="note" style="word-break:break-word">Full name: ${esc(c.adName)}</div>` : ""}
         <div class="muted" style="font-size:12.5px">${esc(c.accountName)}<br>${esc(c.campaigns.join(", "))}${c.adGroupName ? ` · ${esc(c.adGroupName)}` : ""}</div>
         ${c.adCount > 1 ? `<div class="note">Combined across ${c.adCount} ads with this creative.</div>` : ""}
         ${testPill(c)}

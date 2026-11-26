@@ -1,5 +1,5 @@
 // Renders ROAST results: single scores, batches and comparisons.
-import { esc, fmt, mval, GOAL_LABEL, platformBadge, icon } from "./util.js";
+import { esc, fmt, mval, shortName, GOAL_LABEL, platformBadge, icon } from "./util.js";
 
 const DIMS = [
   ["hook_strength", "Hook strength", 1],
@@ -30,7 +30,7 @@ function creativeHead(c, extra = "") {
     ${c.thumbnailUrl ? `<img src="${esc(c.thumbnailUrl)}" alt="" referrerpolicy="no-referrer">` : '<span class="ph"></span>'}
     <div style="min-width:0">
       <div class="chips">${platformBadge(c.platform, c.platformLabel)}<span class="badge badge-soft">${esc(c.format)}</span>${c.market ? `<span class="badge badge-soft">${esc(c.market)}</span>` : ""}${extra}</div>
-      <div class="roast-name" title="${esc(c.name)}">${esc(c.name)}</div>
+      <div class="roast-name" title="${esc(c.name)}">${esc(shortName(c.name))}</div>
     </div>
   </div>`;
 }
@@ -124,7 +124,7 @@ function compare(res, creatives, ctx) {
   return `<article class="roast-item">
     <div class="callout edge-good">
       <span class="label">Winner</span>
-      <span class="big">${esc(cmp.winner)}: ${esc(winner.name)}</span>
+      <span class="big">${esc(cmp.winner)}: ${esc(shortName(winner.name))}</span>
       <p>${esc(cmp.winner_summary)}</p>
       ${cmp.modelWinner && cmp.modelWinner !== cmp.winner ? `<p class="note">Claude leaned towards ${esc(cmp.modelWinner)}; on the funnel-weighted ROAST score ${esc(cmp.winner)} leads. Read the summary with that in mind.</p>` : ""}
     </div>
@@ -137,7 +137,7 @@ function compare(res, creatives, ctx) {
       <table class="data roast-table">
         <thead><tr><th class="name" scope="col">Dimension</th>${cmp.creatives.map((x, i) => `<th scope="col">${esc(x.label)}</th>`).join("")}</tr></thead>
         <tbody>
-          <tr><th class="name" scope="row"></th>${creatives.map((c) => `<td>${c.thumbnailUrl ? `<img src="${esc(c.thumbnailUrl)}" alt="" referrerpolicy="no-referrer" style="width:56px;height:56px;object-fit:cover;border-radius:8px">` : ""}<div class="note" style="white-space:normal;max-width:140px;margin-left:auto">${esc(c.name)}</div></td>`).join("")}</tr>
+          <tr><th class="name" scope="row"></th>${creatives.map((c) => `<td>${c.thumbnailUrl ? `<img src="${esc(c.thumbnailUrl)}" alt="" referrerpolicy="no-referrer" style="width:56px;height:56px;object-fit:cover;border-radius:8px">` : ""}<div class="note" style="white-space:normal;max-width:140px;margin-left:auto">${esc(shortName(c.name))}</div></td>`).join("")}</tr>
           ${rows
             .map(([k, label]) => {
               const vals = cmp.creatives.map((x) => x.scores[k]);

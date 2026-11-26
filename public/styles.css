@@ -474,3 +474,6 @@ dialog::backdrop { background: rgba(8, 13, 26, 0.45); }
 ul.tight { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.45; }
 .video-error { display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; text-align: center; padding: 24px; min-height: 200px; background: #0b1020; color: #e2e8f0; font-size: 13px; line-height: 1.45; }
 .video-error a { color: #a5b4fc; font-weight: 600; }
+.row-pick { display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; cursor: pointer; }
+.row-pick input { margin: 0; width: 15px; height: 15px; cursor: pointer; }
+table.data tr.child .name { padding-left: 82px; }

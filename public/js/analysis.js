@@ -1,6 +1,6 @@
 // Claude drawer (Strategy analysis and ROAST), and the saved reports view.
 // Work runs as server jobs: minimise the drawer and it keeps going.
-import { $, esc, fmt, api, renderMarkdown, load, save, toast, lowerIsBetter, median, MARKET_NAMES, platformBadge, icon } from "./util.js";
+import { $, esc, fmt, api, shortName, renderMarkdown, load, save, toast, lowerIsBetter, median, MARKET_NAMES, platformBadge, icon } from "./util.js";
 import { state, topbar, href } from "./core.js";
 import { track, getJob, onJobsChange, cancel, setDockHidden, setOpenHandler, kindLabel } from "./jobs.js";
 import { renderRoast } from "./roastview.js";
@@ -185,7 +185,7 @@ function roastSetup() {
               return `<div class="variant-pick">
                 ${x.thumbnailUrl ? `<img src="${esc(x.thumbnailUrl)}" alt="" referrerpolicy="no-referrer">` : '<span class="ph"></span>'}
                 <span style="display:flex;flex-direction:column;min-width:0;flex:1">
-                  <span class="n" title="${esc(x.adName)}">Creative ${i + 1}: ${esc(x.adName)}</span>
+                  <span class="n" title="${esc(x.adName)}">Creative ${i + 1}: ${esc(shortName(x.adName))}</span>
                   <span class="note">${platformBadge(x.platform, x.platformLabel)} ${esc(note)}</span>
                 </span>
                 ${x.format === "video" && !hasFile && state.config.video ? `<label class="btn btn-alt" style="cursor:pointer">Upload video<input type="file" accept="video/*" data-upload="${esc(x.key)}" class="sr-only"></label>` : ""}

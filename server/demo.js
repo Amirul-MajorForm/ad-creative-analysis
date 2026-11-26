@@ -73,7 +73,8 @@ export function demoAccountAds(account, range) {
     const status = i % 7 === 3 ? "PAUSED" : i % 11 === 5 ? "ARCHIVED" : isTikTok ? "ENABLE" : "ACTIVE";
     return toAd(account.connectorId, account, {
       adId: `${account.id}-${i}`,
-      adName: `${name}`,
+      // Agency naming: Format_Date_Length_Funnel_Concept.
+      adName: `${format === "video" ? "Video" : format === "carousel" ? "Carousel" : "Static"}_1026_${len ? `${len}s` : "NA"}_${i % 3 === 1 ? "Retargeting" : "Prospecting"}_${name.replace(/_/g, " ")}`,
       campaignName: campaigns[i % 3],
       objective: ["OUTCOME_SALES", "OUTCOME_TRAFFIC", "OUTCOME_AWARENESS"][i % 3],
       adGroupName: i % 2 ? "Broad 25-44" : "Interest: coffee",
