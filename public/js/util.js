@@ -113,10 +113,14 @@ export const median = (xs) => {
 // ---------- creative names ----------
 // Show the part after "Prospecting_" or "Retargeting_":
 // "Video_1026_61s_Prospecting_Crazy Rich Flavour 741640" -> "Crazy Rich Flavour 741640".
+// "RTG" also means retargeting; an audience after "RTG-" is skipped:
+// "Video_1026_6s_RTG-Custom Audiences_Interview_EN" -> "Interview_EN".
 // Other names are shown in full. The full name stays in tooltips and details.
 export function shortName(name) {
   const full = String(name ?? "").trim();
-  const m = full.match(/(?:^|[_\s-])(?:prospecting|retargeting)[_\s-]+(.+)$/i);
+  const m =
+    full.match(/(?:^|[_\s-])(?:prospecting|retargeting)[_\s-]+(.+)$/i) ||
+    full.match(/(?:^|[_\s-])rtg(?:-[^_]*)?_(.+)$/i);
   return m && m[1].trim() ? m[1].trim() : full;
 }
 
