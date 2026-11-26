@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 // On Railway, use the attached volume (if any) so the cache survives redeploys.
 const CACHE_DIR =
   process.env.CACHE_DIR ||
+  (process.env.DATA_DIR && path.join(process.env.DATA_DIR, "cache")) ||
   (process.env.RAILWAY_VOLUME_MOUNT_PATH && path.join(process.env.RAILWAY_VOLUME_MOUNT_PATH, "cache")) ||
   path.resolve("data/cache");
 const TTL_MS = (Number(process.env.CACHE_TTL_HOURS) || 12) * 3600 * 1000;

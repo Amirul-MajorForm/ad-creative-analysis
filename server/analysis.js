@@ -1,8 +1,10 @@
 // Claude creative strategy analysis.
 //
-// Sends the selected creatives (thumbnail image + copy + performance) to
-// Claude and streams back a markdown creative strategy report.
+// Sends creatives (image + copy + performance) to Claude and streams back a
+// markdown report. Two modes: a creative strategy review of a set of
+// creatives, and a read of one creative test.
 import Anthropic from "@anthropic-ai/sdk";
+import { GOALS, MARKET_NAMES } from "./classify.js";
 
 const MODEL = process.env.ANALYSIS_MODEL || "claude-opus-5-5";
 const EFFORT = process.env.ANALYSIS_EFFORT || "high";
@@ -21,36 +23,56 @@ export function claudeConfigured() {
   return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 }
 
-const SYSTEM_PROMPT = `You are a senior paid social creative strategist at a performance marketing agency. You review a brand's ad creatives from the past year alongside their delivery data and turn that into a creative strategy the team can brief from next week.
-
-How to work:
+const SHARED_RULES = `How to work:
 - Ground every claim in the data and the creatives provided. Cite creatives by their number, e.g. [#3], whenever you make a point about them.
-- Judge performance relative to this account set's own benchmarks (provided), not generic industry numbers. Weigh results by spend: a creative with tiny spend is a weak signal, so say so instead of over-reading it.
-- Match the metric to the objective. Awareness/reach campaigns should be judged on CPM, hook rate and hold rate; traffic on CTR and CPC; conversion campaigns on CPA and ROAS. Infer the objective from the campaign name when it is not stated.
-- For video ads you only see the cover/thumbnail frame plus the copy and retention metrics (hook rate = 2-3s views / impressions, hold rate = thruplays or 6s views / hook views). Be explicit when a conclusion about a video rests on the thumbnail alone.
-- Look for patterns across creatives, not one-off commentary: visual style, people vs product, UGC vs polished, text overlay, offer framing, hook angle, copy length, CTA, format.
-- Be direct and specific. Recommendations should be concrete enough to brief a designer or creator.
+- Each creative has a goal metric taken from its campaign (CPA, ROAS, CPLV = cost per landing page view, CPC, CPV = cost per ThruPlay or 6-second view, CPM). Judge each creative on its own goal metric, relative to the benchmarks provided, not generic industry numbers. Weigh results by spend: a creative with tiny spend is a weak signal, so say so instead of over-reading it.
+- For video ads you only see the cover frame plus the copy and retention metrics (hook rate = 2-3s views / impressions, hold rate = ThruPlays or 6s views / hook views). Be explicit when a conclusion about a video rests on the cover frame alone.
+- Be direct and specific. Write numbers with units ("SGD 117.96", "1.60%", "2.45x"). Short, plain sentences in sentence case.`;
 
-Write the report in GitHub-flavoured markdown with these sections:
+const STRATEGY_PROMPT = `You are a senior paid social creative strategist at a performance marketing agency. You review a brand's ad creatives alongside their delivery data and turn that into a creative strategy the team can brief from next week.
+
+${SHARED_RULES}
+- Look for patterns across creatives, not one-off commentary: visual style, people vs product, UGC vs polished, text overlay, offer framing, hook angle, copy length, CTA, format.
+- Recommendations must be concrete enough to brief a designer or creator.
+
+Write the report in GitHub-flavoured markdown with exactly these sections:
 ## Summary
 Three to five bullets: what is working, what is not, and the single biggest opportunity.
 ## What's winning
-The patterns behind the top performers, with evidence.
+One "### " heading per pattern, then two or three sentences of evidence. End each with a line "Evidence: [#n], [#n]".
 ## What's underperforming
-Patterns behind the weakest spend-weighted performers, and the likely reason.
-## Format, hook and copy insights
-Video vs static, hook strength, retention, copy and CTA patterns.
+Same format as What's winning.
 ## Recommendations
-A prioritised list (highest impact first). For each: the change, why (cite creatives and numbers), and how to measure it.
+A numbered list, highest impact first. Each item: **the action as a verb phrase** (High impact / Medium / Low), then why (cite creatives and numbers), then "Measure: ..." on its own line.
 ## Next creatives to brief
-Five concrete creative concepts, each with format, hook (first 3 seconds or headline), visual direction, copy angle, CTA and the hypothesis it tests.
-Keep the whole report tight; use tables where they make comparisons clearer.`;
+Five concepts. For each a "### " heading with the concept name, then bullet lines for Format, Hook (first 3 seconds or headline), Visual, Copy angle, CTA and Tests (the hypothesis).
+Keep the whole report tight.`;
+
+const TEST_PROMPT = `You are a senior paid social creative strategist reading the result of a creative A/B test for the agency team.
+
+${SHARED_RULES}
+- The creatives are the test's variants (labelled). The statistics provided are computed by the dashboard; use them, do not recompute different ones. If the result is not conclusive, say so plainly and do not declare a winner.
+
+Write in GitHub-flavoured markdown with exactly these sections:
+## Verdict
+One or two sentences: which variant is ahead on the goal metric, by how much, and whether it is conclusive.
+## Why it's winning (or why there's no clear winner)
+What differs between the variants (visuals, hook, copy, offer) and how that shows in the metrics.
+## What to do now
+Two to four concrete actions as a numbered list (e.g. keep running N days, scale the leader, pause the loser).
+## What to test next
+Two follow-up test ideas, each with a hypothesis and the variable being tested.`;
 
 const fmt = {
-  money: (v) => (v == null ? "-" : v.toFixed(2)),
+  money: (v, cur) => (v == null ? "-" : `${cur ? cur + " " : ""}${v.toFixed(2)}`),
   pct: (v) => (v == null ? "-" : `${(v * 100).toFixed(2)}%`),
   int: (v) => (v == null ? "-" : Math.round(v).toLocaleString("en-US")),
   x: (v) => (v == null ? "-" : `${v.toFixed(2)}x`),
+};
+const goalValue = (ad, cur) => {
+  const v = ad[ad.goal];
+  if (v == null) return "-";
+  return ad.goal === "roas" ? fmt.x(v) : fmt.money(v, cur);
 };
 
 function median(values) {
@@ -60,31 +82,34 @@ function median(values) {
   return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 }
 
-function benchmarks(ads) {
+function benchmarks(ads, cur) {
   const sum = (k) => ads.reduce((s, a) => s + (a[k] || 0), 0);
   const spend = sum("spend");
   const impressions = sum("impressions");
   const clicks = sum("clicks");
-  const conversions = sum("conversions");
-  const value = sum("conversionValue");
   const videos = ads.filter((a) => a.format === "video");
-  return [
-    `Creatives in this set: ${ads.length} (${videos.length} video)`,
-    `Total spend: ${fmt.money(spend)}`,
+  const lines = [
+    `Creatives: ${ads.length} (${videos.length} video)`,
+    `Total spend: ${fmt.money(spend, cur)}`,
     `Blended CTR: ${fmt.pct(impressions ? clicks / impressions : null)}`,
-    `Blended CPM: ${fmt.money(impressions ? (spend / impressions) * 1000 : null)}`,
-    `Blended CPA: ${fmt.money(conversions ? spend / conversions : null)}`,
-    `Blended ROAS: ${fmt.x(value && spend ? value / spend : null)}`,
     `Median hook rate (video): ${fmt.pct(median(videos.map((a) => a.hookRate)))}`,
     `Median hold rate (video): ${fmt.pct(median(videos.map((a) => a.holdRate)))}`,
-  ].join("\n");
+  ];
+  const goals = [...new Set(ads.map((a) => a.goal))];
+  for (const g of goals) {
+    const group = ads.filter((a) => a.goal === g);
+    const med = median(group.map((a) => a[g]));
+    lines.push(`Median ${GOALS[g].label} among the ${group.length} creatives with goal ${GOALS[g].label}: ${g === "roas" ? fmt.x(med) : fmt.money(med, cur)}`);
+  }
+  return lines.join("\n");
 }
 
-function describeAd(ad, n) {
+function describeAd(ad, n, cur) {
   const lines = [
-    `[#${n}] ${ad.platformLabel} | ${ad.format} | account: ${ad.accountName}`,
-    `Ad name: ${ad.adName}`,
+    `[#${n}]${ad.variantLabel ? ` Variant ${ad.variantLabel} |` : ""} ${ad.platformLabel} | ${ad.format} | ${MARKET_NAMES[ad.market] || ad.market} | status: ${ad.status}`,
+    `Creative name: ${ad.adName}`,
     `Campaign: ${ad.campaignName}${ad.adGroupName ? ` | Ad set/group: ${ad.adGroupName}` : ""}`,
+    `Goal metric: ${GOALS[ad.goal].label} = ${goalValue(ad, cur)}`,
   ];
   if (ad.adCount > 1) lines.push(`Ran as ${ad.adCount} ads (metrics combined)`);
   if (ad.headline) lines.push(`Headline: ${ad.headline}`);
@@ -92,8 +117,8 @@ function describeAd(ad, n) {
   if (ad.cta) lines.push(`CTA: ${ad.cta}`);
   if (ad.videoDuration) lines.push(`Video length: ${ad.videoDuration}s`);
   lines.push(
-    `Spend ${fmt.money(ad.spend)} | Impr ${fmt.int(ad.impressions)} | CPM ${fmt.money(ad.cpm)} | CTR ${fmt.pct(ad.ctr)} | CPC ${fmt.money(ad.cpc)} | Conv ${fmt.int(ad.conversions)} | CPA ${fmt.money(ad.cpa)} | ROAS ${fmt.x(ad.roas)}` +
-      (ad.format === "video" ? ` | Hook ${fmt.pct(ad.hookRate)} | Hold ${fmt.pct(ad.holdRate)}` : "")
+    `Spend ${fmt.money(ad.spend, cur)} | Impr ${fmt.int(ad.impressions)} | CPM ${fmt.money(ad.cpm)} | CTR ${fmt.pct(ad.ctr)} | CPC ${fmt.money(ad.cpc)} | LPV ${fmt.int(ad.landingPageViews)} | CPLV ${fmt.money(ad.cplv)} | Conv ${fmt.int(ad.conversions)} | CPA ${fmt.money(ad.cpa)} | ROAS ${fmt.x(ad.roas)}` +
+      (ad.format === "video" ? ` | Hook ${fmt.pct(ad.hookRate)} | Hold ${fmt.pct(ad.holdRate)} | CPV ${fmt.money(ad.cpv)}` : "")
   );
   return lines.join("\n");
 }
@@ -113,63 +138,80 @@ async function fetchImage(url) {
   }
 }
 
-// Build the user message: benchmarks, then each creative's image + details.
-async function buildContent(ads, { notes }) {
-  // Images for the highest-spend creatives only, to bound request size.
+async function buildContent(ads, { intro, notes, closing, cur }) {
+  // Images for the first (highest-spend) creatives only, to bound request size.
   const images = await Promise.all(ads.map((a, i) => (i < MAX_IMAGES ? fetchImage(a.thumbnailUrl) : null)));
-
   const content = [
     {
       type: "text",
-      text:
-        `Here are ${ads.length} ad creatives that ran this period, ordered by spend (highest first).\n\n` +
-        `Account set benchmarks:\n${benchmarks(ads)}\n\n` +
-        (notes ? `Context from the team:\n${notes}\n\n` : "") +
-        `Each creative follows: its image (when available), then its details.`,
+      text: `${intro}\n\nBenchmarks for this set:\n${benchmarks(ads, cur)}\n\n` + (notes ? `Context from the team:\n${notes}\n\n` : "") + `Each creative follows: its image (when available), then its details.`,
     },
   ];
   ads.forEach((ad, i) => {
     const img = images[i];
     if (img) content.push({ type: "image", source: { type: "base64", ...img } });
-    content.push({
-      type: "text",
-      text: describeAd(ad, i + 1) + (img ? "" : "\n(No image available for this creative.)"),
-    });
+    content.push({ type: "text", text: describeAd(ad, i + 1, cur) + (img ? "" : "\n(No image available for this creative.)") });
   });
-  content.push({
-    type: "text",
-    text: "Write the creative strategy report now, following the structure in your instructions.",
-  });
+  content.push({ type: "text", text: closing });
   return { content, imageCount: images.filter(Boolean).length };
 }
 
-// Streams the report as plain text chunks via onText. Returns metadata.
-export async function analyzeCreatives(ads, { notes, onText, signal }) {
-  const { content, imageCount } = await buildContent(ads, { notes });
-
-  const stream = getClient().beta.messages.stream(
+async function stream(system, content, { onText, signal }) {
+  const s = getClient().beta.messages.stream(
     {
       model: MODEL,
       max_tokens: 64000,
-      // Opus 5.5 always thinks adaptively; effort controls depth.
+      // Thinking is adaptive on this model; effort controls depth.
       thinking: { type: "adaptive" },
       output_config: { effort: EFFORT },
       // If a safety classifier declines, retry on a fallback model server-side.
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      system: SYSTEM_PROMPT,
+      system,
       messages: [{ role: "user", content }],
     },
     { signal }
   );
-
-  stream.on("text", (delta) => onText(delta));
-  const message = await stream.finalMessage();
-
+  s.on("text", (delta) => onText(delta));
+  const message = await s.finalMessage();
   if (message.stop_reason === "refusal") {
     onText("\n\n> The analysis was declined by the model's safety system. Try removing the team notes or selecting different creatives.");
   } else if (message.stop_reason === "max_tokens") {
     onText("\n\n> The report hit the output limit and was cut short. Try analysing fewer creatives.");
   }
-  return { model: message.model, imageCount, usage: message.usage };
+  return message;
+}
+
+export async function analyzeCreatives(ads, { notes, onText, signal, currency }) {
+  const { content, imageCount } = await buildContent(ads, {
+    intro: `Here are ${ads.length} ad creatives, ordered by spend (highest first).`,
+    notes,
+    closing: "Write the creative strategy report now, following the structure in your instructions.",
+    cur: currency,
+  });
+  const message = await stream(STRATEGY_PROMPT, content, { onText, signal });
+  return { model: message.model, imageCount };
+}
+
+export async function analyzeTest(test, results, variantAds, { notes, onText, signal, currency }) {
+  const stats = [
+    `Test: ${test.name}`,
+    `Variable tested: ${test.variable}`,
+    `Hypothesis: ${test.hypothesis || "(none given)"}`,
+    `Goal metric: ${GOALS[results.goal].label}`,
+    `Dates: ${test.startDate} to ${test.endDate} (day ${results.elapsedDays} of ${results.totalDays})`,
+    `Leader: ${results.leader ? `Variant ${results.leader}` : "none yet"}${results.gap != null ? `, ${(results.gap * 100).toFixed(1)}% better on ${GOALS[results.goal].label}` : ""}`,
+    results.confidence != null
+      ? `Confidence the leader is really better: ${(results.confidence * 100).toFixed(1)}% (two-proportion test on ${results.rateLabel}; 95% is the bar)`
+      : `No significance test for this goal metric.`,
+    results.daysMore ? `Estimated days more to reach 95% at current pace: ${results.daysMore}` : "",
+  ].filter(Boolean).join("\n");
+  const { content, imageCount } = await buildContent(variantAds, {
+    intro: `Read this creative test.\n\n${stats}`,
+    notes,
+    closing: "Write the test read-out now, following the structure in your instructions.",
+    cur: currency,
+  });
+  const message = await stream(TEST_PROMPT, content, { onText, signal });
+  return { model: message.model, imageCount };
 }

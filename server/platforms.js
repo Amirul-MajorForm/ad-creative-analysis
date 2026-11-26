@@ -5,6 +5,7 @@
 // and TikTok Ads (ttads). Only additive metrics are requested; ratios such as
 // CTR, CPM and ROAS are computed here so they stay correct when rows are
 // merged (e.g. after a date range is split on timeout).
+import { marketFor, goalFor, statusFor } from "./classify.js";
 
 export const PLATFORMS = {
   fads: {
@@ -13,7 +14,10 @@ export const PLATFORMS = {
       "ad_id",
       "ad_name",
       "campaign_name",
+      "campaign_objective",
       "adset_name",
+      "ad_effective_status",
+      "ad_creative_page_name",
       "ad_creative_thumbnail_url",
       "ad_creative_image_url",
       "ad_creative_body",
@@ -31,6 +35,7 @@ export const PLATFORMS = {
       "inline_link_clicks",
       "conversions",
       "conversion_values",
+      "website_fb_landing_page_views",
       "video_views", // 3-second views
       "video_thruplay_watched_actions",
       "video_p100_watched_actions",
@@ -42,11 +47,15 @@ export const PLATFORMS = {
         adId: r.ad_id,
         adName: r.ad_name,
         campaignName: r.campaign_name,
+        objective: r.campaign_objective || "",
         adGroupName: r.adset_name,
-        format: isVideo ? "video" : objectType === "SHARE" ? "image/link" : objectType.toLowerCase() || "unknown",
+        rawStatus: r.ad_effective_status || "",
+        brandName: r.ad_creative_page_name || "",
+        format: isVideo ? "video" : objectType === "SHARE" || objectType === "PHOTO" ? "static" : objectType ? objectType.toLowerCase() : "static",
         // image_url is full size for image ads; thumbnail_url covers video ads
         thumbnailUrl: r.ad_creative_image_url || r.ad_creative_thumbnail_url || null,
         videoUrl: r.ad_creative_video_permalink_url || null,
+        playableVideoUrl: null, // Meta returns a permalink, not a playable file
         previewUrl: r.ad_preview_shareable_link || null,
         headline: r.ad_creative_title || "",
         body: r.ad_creative_body || "",
@@ -58,6 +67,7 @@ export const PLATFORMS = {
         linkClicks: num(r.inline_link_clicks),
         conversions: num(r.conversions),
         conversionValue: num(r.conversion_values),
+        landingPageViews: num(r.website_fb_landing_page_views),
         hookViews: num(r.video_views),
         holdViews: num(r.video_thruplay_watched_actions),
         completedViews: num(r.video_p100_watched_actions),
@@ -70,7 +80,9 @@ export const PLATFORMS = {
       "ad_id",
       "ad_name",
       "campaign_name",
+      "campaign_objective_type",
       "adgroup_name",
+      "ad_operation_status",
       "video_cover_url",
       "video_preview_url",
       "video_duration",
@@ -83,19 +95,25 @@ export const PLATFORMS = {
       "clicks",
       "conversion",
       "total_purchase_value",
+      "total_landing_page_view",
       "video_watched_2s",
       "video_watched_6s",
       "video_views_p100",
     ],
     normalize(r) {
+      const isVideo = !!(r.video_cover_url || r.video_preview_url);
       return {
         adId: r.ad_id,
         adName: r.ad_name,
         campaignName: r.campaign_name,
+        objective: r.campaign_objective_type || "",
         adGroupName: r.adgroup_name,
-        format: r.video_cover_url || r.video_preview_url ? "video" : "image",
+        rawStatus: r.ad_operation_status || "",
+        brandName: "",
+        format: isVideo ? "video" : "static",
         thumbnailUrl: r.video_cover_url || null,
         videoUrl: r.video_preview_url || null,
+        playableVideoUrl: r.video_preview_url || null,
         previewUrl: r.video_preview_url || null,
         videoDuration: num(r.video_duration) || null,
         headline: "",
@@ -108,6 +126,7 @@ export const PLATFORMS = {
         linkClicks: num(r.clicks),
         conversions: num(r.conversion),
         conversionValue: num(r.total_purchase_value),
+        landingPageViews: num(r.total_landing_page_view),
         hookViews: num(r.video_watched_2s),
         holdViews: num(r.video_watched_6s),
         completedViews: num(r.video_views_p100),
@@ -116,22 +135,7 @@ export const PLATFORMS = {
   },
 };
 
-const ADDITIVE = new Set([
-  "spend",
-  "impressions",
-  "clicks",
-  "inline_link_clicks",
-  "conversions",
-  "conversion_values",
-  "video_views",
-  "video_thruplay_watched_actions",
-  "video_p100_watched_actions",
-  "conversion",
-  "total_purchase_value",
-  "video_watched_2s",
-  "video_watched_6s",
-  "video_views_p100",
-]);
+const ADDITIVE = new Set(Object.values(PLATFORMS).flatMap((p) => p.metrics));
 
 function num(v) {
   const n = typeof v === "number" ? v : parseFloat(v);
@@ -170,10 +174,16 @@ export function mergeRows(rowSets, connectorId) {
   return [...byAd.values()];
 }
 
-// Adds computed ratios. Kept separate so it can be re-run after the client
-// groups ads into creatives.
+export const SUM_KEYS = [
+  "spend", "impressions", "clicks", "linkClicks", "conversions", "conversionValue",
+  "landingPageViews", "hookViews", "holdViews", "completedViews",
+];
+
+// Adds computed ratios. Kept separate so it can be re-run after ads are
+// grouped into creatives or variants.
 export function withRatios(ad) {
   const div = (a, b) => (b > 0 ? a / b : null);
+  const isVideo = ad.format === "video";
   return {
     ...ad,
     ctr: div(ad.clicks, ad.impressions),
@@ -181,14 +191,23 @@ export function withRatios(ad) {
     cpm: ad.impressions > 0 ? (ad.spend / ad.impressions) * 1000 : null,
     cpc: div(ad.spend, ad.clicks),
     cpa: div(ad.spend, ad.conversions),
+    cplv: div(ad.spend, ad.landingPageViews),
+    cpv: isVideo ? div(ad.spend, ad.holdViews) : null,
     roas: ad.conversionValue > 0 ? div(ad.conversionValue, ad.spend) : null,
-    hookRate: ad.format === "video" ? div(ad.hookViews, ad.impressions) : null,
-    holdRate: ad.format === "video" ? div(ad.holdViews, ad.hookViews) : null,
+    hookRate: isVideo ? div(ad.hookViews, ad.impressions) : null,
+    holdRate: isVideo ? div(ad.holdViews, ad.hookViews) : null,
   };
 }
 
-// Fetch every ad that spent in the date range for one account.
-export async function fetchAccountAds(tmr, { connectorId, account, dateRange }) {
+export function sumAds(ads) {
+  const lead = ads.reduce((best, a) => (a.spend > best.spend ? a : best), ads[0]);
+  const out = { ...lead, adCount: ads.length };
+  for (const k of SUM_KEYS) out[k] = ads.reduce((s, a) => s + (a[k] || 0), 0);
+  return withRatios(out);
+}
+
+// Fetch every ad that delivered in the date range for one account.
+export async function fetchAccountAds(tmr, { connectorId, account, dateRange, priority = "high" }) {
   const platform = PLATFORMS[connectorId];
   if (!platform) throw new Error(`Unsupported connector: ${connectorId}`);
 
@@ -202,10 +221,12 @@ export async function fetchAccountAds(tmr, { connectorId, account, dateRange }) 
   };
   // Convert all money to one currency so totals across accounts add up.
   if (process.env.TMR_CURRENCY) body.dataOptions = { currency: process.env.TMR_CURRENCY };
+  // Include paused and finished ads, not just active ones.
+  if (connectorId === "fads") body.connectorReportOptions = { fads: { includeAllItems: true } };
 
   let rowSets;
   try {
-    rowSets = await tmr.runQuerySplitting(body, dateRange);
+    rowSets = await tmr.runQuerySplitting(body, dateRange, { priority });
   } catch (err) {
     // Fallback: if the API wants connector-prefixed field IDs, retry once
     // with them. mergeRows strips the prefix again.
@@ -219,17 +240,24 @@ export async function fetchAccountAds(tmr, { connectorId, account, dateRange }) 
         filters: [{ ...body.filters[0], fieldId: `${connectorId}_impressions` }],
         sort: [{ ...body.sort[0], fieldId: `${connectorId}_spend` }],
       },
-      dateRange
+      dateRange,
+      { priority }
     );
   }
 
-  return mergeRows(rowSets, connectorId).map((row) =>
-    withRatios({
-      platform: connectorId,
-      platformLabel: platform.label,
-      accountId: account.id,
-      accountName: (account.name || "").trim(),
-      ...platform.normalize(row),
-    })
-  );
+  return mergeRows(rowSets, connectorId).map((row) => toAd(connectorId, account, platform.normalize(row)));
+}
+
+export function toAd(connectorId, account, normalized) {
+  const accountName = (account.name || "").trim();
+  return withRatios({
+    platform: connectorId,
+    platformLabel: PLATFORMS[connectorId].label,
+    accountId: account.id,
+    accountName,
+    ...normalized,
+    market: marketFor(normalized.campaignName, accountName),
+    goal: goalFor(normalized.campaignName, normalized.objective),
+    status: statusFor(normalized.rawStatus),
+  });
 }

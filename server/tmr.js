@@ -3,7 +3,9 @@
 //
 // run-query is limited to 15 requests/minute and 500/hour per team, and a
 // single request times out after ~60s (HTTP 504). This client:
-//   - serialises run-query calls and spaces them out to stay under the limit
+//   - runs run-query calls one at a time, spaced to stay under the limit
+//   - lets user-facing queries ("high" priority) jump ahead of background
+//     work such as the homepage rankings ("low" priority)
 //   - retries 429 / 503 with backoff
 //   - on 504, splits the date range in half and merges the results
 
@@ -28,7 +30,8 @@ export class TmrClient {
     if (!teamId) throw new Error("TMR_TEAM_ID is not set");
     this.apiKey = apiKey;
     this.teamId = teamId;
-    this.queue = Promise.resolve();
+    this.pending = { high: [], low: [] };
+    this.pumping = false;
     this.lastQueryAt = 0;
   }
 
@@ -57,25 +60,48 @@ export class TmrClient {
     return json;
   }
 
-  async listAccounts(connectorId) {
-    const json = await this.request(
-      "GET",
-      `/teams/${this.teamId}/connectors/${connectorId}/accounts?status=enabled`
-    );
+  async listAllAccounts() {
+    const json = await this.request("GET", `/teams/${this.teamId}/connectors/accounts?status=enabled`);
     return json.data || [];
   }
 
-  // Serialise run-query calls and keep them under the rate limit.
-  runQuery(body) {
-    const job = this.queue.then(async () => {
-      const wait = this.lastQueryAt + MIN_QUERY_SPACING_MS - Date.now();
-      if (wait > 0) await sleep(wait);
-      this.lastQueryAt = Date.now();
-      return this.runQueryWithRetry(body);
+  async listClients() {
+    const json = await this.request("GET", `/teams/${this.teamId}/clients`);
+    return json.data || [];
+  }
+
+  async listClientAccounts(clientId) {
+    const json = await this.request("GET", `/teams/${this.teamId}/clients/${clientId}/accounts`);
+    return json.data || [];
+  }
+
+  // Queue a run-query call. priority: "high" (someone is waiting) or "low".
+  runQuery(body, { priority = "high" } = {}) {
+    return new Promise((resolve, reject) => {
+      this.pending[priority === "low" ? "low" : "high"].push({ body, resolve, reject });
+      this.pump();
     });
-    // Keep the queue alive even if this job fails.
-    this.queue = job.catch(() => {});
-    return job;
+  }
+
+  async pump() {
+    if (this.pumping) return;
+    this.pumping = true;
+    try {
+      for (;;) {
+        const job = this.pending.high.shift() || this.pending.low.shift();
+        if (!job) break;
+        const wait = this.lastQueryAt + MIN_QUERY_SPACING_MS - Date.now();
+        if (wait > 0) await sleep(wait);
+        this.lastQueryAt = Date.now();
+        try {
+          job.resolve(await this.runQueryWithRetry(job.body));
+        } catch (err) {
+          job.reject(err);
+        }
+      }
+    } finally {
+      this.pumping = false;
+    }
   }
 
   async runQueryWithRetry(body, attempt = 0) {
@@ -96,16 +122,16 @@ export class TmrClient {
   // Runs a query over a custom date range. If it times out, splits the range
   // in two and runs each half (results are returned as separate row sets so
   // the caller can merge additive metrics by key).
-  async runQuerySplitting(body, { startDate, endDate }, depth = 0) {
+  async runQuerySplitting(body, { startDate, endDate }, opts = {}, depth = 0) {
     try {
-      const rows = await this.runQuery({ ...body, dateRange: { startDate, endDate } });
+      const rows = await this.runQuery({ ...body, dateRange: { startDate, endDate } }, opts);
       return [rows];
     } catch (err) {
       const timedOut = err.status === 504 || err.code === "UPSTREAM_JOB_TIMEOUT";
       if (!timedOut || depth >= MAX_SPLIT_DEPTH || startDate === endDate) throw err;
       const [a, b] = splitRange(startDate, endDate);
-      const left = await this.runQuerySplitting(body, a, depth + 1);
-      const right = await this.runQuerySplitting(body, b, depth + 1);
+      const left = await this.runQuerySplitting(body, a, opts, depth + 1);
+      const right = await this.runQuerySplitting(body, b, opts, depth + 1);
       return [...left, ...right];
     }
   }
