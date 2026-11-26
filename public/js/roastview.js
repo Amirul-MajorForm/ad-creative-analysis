@@ -1,5 +1,5 @@
 // Renders ROAST results: single scores, batches and comparisons.
-import { esc, fmt, mval, shortName, GOAL_LABEL, platformBadge, icon } from "./util.js";
+import { esc, fmt, mval, shortName, tipAttr, METRICS, GOAL_LABEL, platformBadge, icon } from "./util.js";
 
 const DIMS = [
   ["hook_strength", "Hook strength", 1],
@@ -45,7 +45,7 @@ function actuals(c) {
       <div class="metric goal"><span class="l">${GOAL_LABEL[goal] || "Goal"}</span><span class="v">${mval(goal, m.goalValue, c.currency)}</span></div>
       <div class="metric"><span class="l">Spend</span><span class="v">${mval("spend", m.spend, c.currency, { compact: true })}</span></div>
       <div class="metric"><span class="l">CTR</span><span class="v">${fmt.pct(m.ctr)}</span></div>
-      <div class="metric"><span class="l">${c.format === "video" ? "Hook" : "CPM"}</span><span class="v">${c.format === "video" ? fmt.pct(m.hookRate, 1) : mval("cpm", m.cpm, c.currency)}</span></div>
+      <div class="metric" ${tipAttr(c.format === "video" ? METRICS.hookRate.tip : METRICS.cpm.tip)}><span class="l">${c.format === "video" ? "Hook" : "CPM"}</span><span class="v">${c.format === "video" ? fmt.pct(m.hookRate, 1) : mval("cpm", m.cpm, c.currency)}</span></div>
     </div>
     <span class="note">ROAST predicts from the creative alone; these are its real results in the date range.</span>
   </div>`;

@@ -92,8 +92,18 @@ export const METRICS = {
   cpa: { label: "CPA", money: true, f: fmt.cost, low: true, tip: "Cost per conversion." },
   roas: { label: "ROAS", f: fmt.x, up: true, tip: "Conversion value divided by spend." },
   cpv: { label: "CPV", money: true, f: fmt.cost, low: true, tip: "Cost per ThruPlay (Meta) or 6-second view (TikTok)." },
-  hookRate: { label: "Hook", f: (v) => fmt.pct(v, 1), up: true, tip: "Share of impressions that watched 2 to 3 seconds." },
-  holdRate: { label: "Hold", f: (v) => fmt.pct(v, 1), up: true, tip: "Share of hooked viewers who watched to ThruPlay (Meta) or 6 seconds (TikTok)." },
+  hookRate: {
+    label: "Hook",
+    f: (v) => fmt.pct(v, 1),
+    up: true,
+    tip: "Hook rate: how well the opening stops the scroll. The share of people shown the video who kept watching past the first seconds: 3-second views on Meta, 2-second views on TikTok, divided by impressions. Low hook rate means the first frames need work.",
+  },
+  holdRate: {
+    label: "Hold",
+    f: (v) => fmt.pct(v, 1),
+    up: true,
+    tip: "Hold rate: how well the video keeps attention after the hook. Of the people who got past the opening, the share who kept watching: ThruPlays on Meta (15 seconds, or the whole video if shorter), 6-second views on TikTok. Good hook but low hold means the middle loses people.",
+  },
 };
 export const GOAL_LABEL = { cpa: "CPA", roas: "ROAS", cplv: "CPLV", cpc: "CPC", cpv: "CPV", cpm: "CPM" };
 export const lowerIsBetter = (k) => !!METRICS[k]?.low;
@@ -109,6 +119,52 @@ export const median = (xs) => {
   const m = Math.floor(v.length / 2);
   return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 };
+
+// ---------- tooltips ----------
+// Any element with data-tip shows a styled tooltip on hover or keyboard focus.
+export const tipAttr = (text) => (text ? `data-tip="${esc(text)}"` : "");
+export function installTooltips() {
+  const box = document.createElement("div");
+  box.className = "tooltip";
+  box.setAttribute("role", "tooltip");
+  box.id = "mc-tooltip";
+  box.hidden = true;
+  document.body.append(box);
+  let current = null;
+  const show = (el) => {
+    current = el;
+    box.textContent = el.dataset.tip;
+    box.hidden = false;
+    el.setAttribute("aria-describedby", "mc-tooltip");
+    const r = el.getBoundingClientRect();
+    const w = box.offsetWidth;
+    const h = box.offsetHeight;
+    let left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
+    let top = r.top - h - 8;
+    if (top < 8) top = r.bottom + 8;
+    box.style.left = `${left}px`;
+    box.style.top = `${top}px`;
+  };
+  const hide = () => {
+    current?.removeAttribute("aria-describedby");
+    current = null;
+    box.hidden = true;
+  };
+  const onPointer = (e) => {
+    const el = e.target.closest?.("[data-tip]");
+    if (el && el !== current) show(el);
+    else if (!el && current) hide();
+  };
+  document.addEventListener("mouseover", onPointer);
+  document.addEventListener("mousemove", onPointer, { passive: true });
+  document.addEventListener("focusin", (e) => {
+    const el = e.target.closest?.("[data-tip]");
+    el ? show(el) : hide();
+  });
+  // Keep the tooltip on its element while the page scrolls.
+  document.addEventListener("scroll", () => current && (current.isConnected ? show(current) : hide()), { capture: true, passive: true });
+  document.addEventListener("keydown", (e) => e.key === "Escape" && hide());
+}
 
 // ---------- creative names ----------
 // Show the part after "Prospecting_" or "Retargeting_":

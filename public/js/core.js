@@ -57,10 +57,12 @@ export function setTheme(dark) {
 // ---------- date ranges ----------
 export const PRESETS = [
   ["ytd", "Year to date"],
+  ["thismonth", "This month"],
+  ["lastmonth", "Last month"],
   ["90", "Last 90 days"],
   ["30", "Last 30 days"],
+  ["14", "Last 14 days"],
   ["7", "Last 7 days"],
-  ["lastmonth", "Last month"],
   ["custom", "Custom range"],
 ];
 const iso = (d) => d.toISOString().slice(0, 10);
@@ -68,7 +70,9 @@ export function rangeFor(sel) {
   const today = new Date(`${state.config.today}T00:00:00Z`);
   let start, end = new Date(today);
   if (sel.preset === "custom" && sel.start && sel.end) return { start: sel.start, end: sel.end };
-  if (sel.preset === "lastmonth") {
+  if (sel.preset === "thismonth") {
+    start = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
+  } else if (sel.preset === "lastmonth") {
     start = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1));
     end = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 0));
   } else if (/^\d+$/.test(sel.preset)) {

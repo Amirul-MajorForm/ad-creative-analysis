@@ -1,5 +1,5 @@
 // MajorCanvas entry: loads config and clients, routes between views.
-import { $, api, esc, icon } from "./util.js";
+import { $, api, esc, icon, installTooltips } from "./util.js";
 import { resumeJobs } from "./jobs.js";
 import { state, parseRoute, clientById, applyAccent, setTheme, renderSidebar, href, go, loadTests, topbar } from "./core.js";
 import * as home from "./home.js";
@@ -115,6 +115,7 @@ async function init() {
   }, true);
 
   resumeJobs();
+  installTooltips();
   window.addEventListener("hashchange", route);
   route();
 }

@@ -1,5 +1,5 @@
 // Creatives view: headline callouts, KPI tiles, gallery and table.
-import { $, esc, fmt, mval, api, videoTag, shortName, METRICS, GOAL_LABEL, MARKET_NAMES, lowerIsBetter, median, platformBadge, icon, load, save, DASH } from "./util.js";
+import { $, esc, fmt, mval, api, videoTag, shortName, tipAttr, METRICS, GOAL_LABEL, MARKET_NAMES, lowerIsBetter, median, platformBadge, icon, load, save, DASH } from "./util.js";
 import { roastPill } from "./roastview.js";
 import { onJobsChange, jobsList } from "./jobs.js";
 import { state, loadAds, loadTests, testMarkers, topbar, rangeControls, rangeFor, getRangeSel, setRangeSel, href } from "./core.js";
@@ -486,6 +486,17 @@ function callouts(creatives, meds) {
   </section>`;
 }
 
+const KPI_TIPS = {
+  Creatives: "Unique creatives shown, after grouping ads that use the same creative.",
+  Spend: "Total spent in the date range, in the market's currency.",
+  Impressions: "Times the ads were shown. CPM is the cost per 1,000 impressions.",
+  CTR: "Clicks divided by impressions, across all creatives shown.",
+  "Landing page views": "Visits that loaded the landing page after a click. CPLV is the cost per landing page view.",
+  Conversions: "Conversions, using each ad account's own conversion setup. CPA is the cost per conversion.",
+  ROAS: "Conversion value divided by spend.",
+  "Video hook rate": METRICS.hookRate.tip + " " + METRICS.holdRate.tip,
+};
+
 function kpis(creatives) {
   const curs = [...new Set(creatives.map((c) => c.currency))];
   const cur = curs.length === 1 ? curs[0] : null;
@@ -512,7 +523,7 @@ function kpis(creatives) {
     ["Video hook rate", fmt.pct(vi ? vh / vi : null, 1), `Hold rate ${fmt.pct(vh ? vho / vh : null, 1)}`],
   ];
   return `<section class="kpis" aria-label="Key metrics">${tiles
-    .map(([l, v, s]) => `<div class="kpi" title="${esc(l)}"><span class="label">${l}</span><span class="value">${v}</span><span class="sub">${s}</span></div>`)
+    .map(([l, v, s]) => `<div class="kpi" ${tipAttr(KPI_TIPS[l])} ${KPI_TIPS[l] ? 'tabindex="0"' : ""}><span class="label">${l}</span><span class="value">${v}</span><span class="sub">${s}</span></div>`)
     .join("")}</section>`;
 }
 
@@ -562,7 +573,7 @@ function gallery(list, meds) {
           <span class="tile-sub" title="${esc(c.campaigns.join(", "))}">${esc(c.campaignName)}</span>
           ${testPill(c)}
           <div class="metrics">${cardMetrics(c)
-            .map((k) => `<div class="metric ${k === c.goal ? "goal" : ""}" title="${esc(METRICS[k].tip)}${k === c.goal ? " Goal metric for this campaign." : ""}"><span class="l">${METRICS[k].label}</span><span class="v ${tone(k, c[k], c, meds)}">${mval(k, c[k], c.currency, { compact: true })}</span></div>`)
+            .map((k) => `<div class="metric ${k === c.goal ? "goal" : ""}" ${tipAttr(METRICS[k].tip + (k === c.goal ? " This is the goal metric for this campaign." : ""))}><span class="l">${METRICS[k].label}</span><span class="v ${tone(k, c[k], c, meds)}">${mval(k, c[k], c.currency, { compact: true })}</span></div>`)
             .join("")}</div>
         </div>
       </article>`)
@@ -613,7 +624,7 @@ function table(shown, all, meds) {
       </th>
       <th class="left" data-sort="platformLabel" aria-sort="${sortAttr("platformLabel")}" scope="col">Platform${arrow("platformLabel")}</th>
       <th class="left" scope="col" data-sort="goal" aria-sort="${sortAttr("goal")}">Goal${arrow("goal")}</th>
-      ${COLS.map((k) => `<th data-sort="${k}" aria-sort="${sortAttr(k)}" scope="col" title="${esc(METRICS[k].tip)}">${METRICS[k].label}${one && METRICS[k].money ? ` <span style="font-weight:500">(${esc(one)})</span>` : ""}${arrow(k)}</th>`).join("")}
+      ${COLS.map((k) => `<th data-sort="${k}" aria-sort="${sortAttr(k)}" scope="col" ${tipAttr(METRICS[k].tip)}>${METRICS[k].label}${one && METRICS[k].money ? ` <span style="font-weight:500">(${esc(one)})</span>` : ""}${arrow(k)}</th>`).join("")}
     </tr></thead>
     <tbody>${rows
       .map((c) => {
@@ -678,7 +689,7 @@ function openDetail(key) {
         ${c.body ? `<div class="copy">${esc(c.body)}</div>` : ""}
         ${c.cta ? `<div class="note">Call to action: ${esc(ctaText(c.cta))}</div>` : ""}
         <div class="metrics">${keys
-          .map((k) => `<div class="metric ${k === c.goal ? "goal" : ""}" title="${esc(METRICS[k].tip)}"><span class="l">${METRICS[k].label}</span><span class="v ${tone(k, c[k], c, meds)}">${mval(k, c[k], c.currency)}</span></div>`)
+          .map((k) => `<div class="metric ${k === c.goal ? "goal" : ""}" ${tipAttr(METRICS[k].tip)}><span class="l">${METRICS[k].label}</span><span class="v ${tone(k, c[k], c, meds)}">${mval(k, c[k], c.currency)}</span></div>`)
           .join("")}</div>
         <div class="controls">
           <button type="button" class="btn btn-primary" data-roast-one>ROAST this creative</button>

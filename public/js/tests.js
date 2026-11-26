@@ -1,5 +1,5 @@
 // Creative tests: list, detail with results, and the add-to-test dialog.
-import { $, esc, fmt, mval, api, shortName, METRICS, GOAL_LABEL, lowerIsBetter, platformBadge, icon, toast } from "./util.js";
+import { $, esc, fmt, mval, api, shortName, tipAttr, METRICS, GOAL_LABEL, lowerIsBetter, platformBadge, icon, toast } from "./util.js";
 import { state, loadTests, topbar, href, go, renderSidebar } from "./core.js";
 import { adMock, wireAdMocks } from "./admock.js";
 import { openAnalysis } from "./analysis.js";
@@ -207,7 +207,7 @@ function detail(t, r) {
           .map((k) => {
             const other = data.variants.filter((x) => x !== v && x.total?.[k] != null).map((x) => x.total[k]);
             const best = other.length && v.total[k] != null && (lowerIsBetter(k) ? v.total[k] < Math.min(...other) : METRICS[k].up ? v.total[k] > Math.max(...other) : false);
-            return `<div class="metric ${k === goal ? "goal" : ""}"><span class="l">${METRICS[k].label}</span><span class="v ${best ? "good" : ""}">${mval(k, v.total[k], v.total.currency, { compact: true })}</span></div>`;
+            return `<div class="metric ${k === goal ? "goal" : ""}" ${tipAttr(METRICS[k].tip)}><span class="l">${METRICS[k].label}</span><span class="v ${best ? "good" : ""}">${mval(k, v.total[k], v.total.currency, { compact: true })}</span></div>`;
           })
           .join("")}</div>` : `<p class="note">No delivery in the test dates yet.</p>`}
       </div>`;

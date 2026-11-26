@@ -149,7 +149,10 @@ app.get("/api/ads", wrap(async (req, res) => {
 app.get("/api/home", wrap(async (req, res) => {
   const market = String(req.query.market || "SG").toUpperCase();
   const days = Math.min(400, Math.max(1, Number(req.query.days) || 30));
-  const range = req.query.period === "ytd" ? { startDate: `${today().slice(0, 4)}-01-01`, endDate: today() } : { startDate: daysAgo(days - 1), endDate: today() };
+  const range =
+    req.query.period === "ytd" ? { startDate: `${today().slice(0, 4)}-01-01`, endDate: today() }
+    : req.query.period === "month" ? { startDate: `${today().slice(0, 7)}-01`, endDate: today() }
+    : { startDate: daysAgo(days - 1), endDate: today() };
   const result = await getHome(market, range);
   if (result.status === "ready") {
     const clients = await getClients();

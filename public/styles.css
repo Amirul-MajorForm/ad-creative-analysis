@@ -477,3 +477,9 @@ ul.tight { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.45; }
 .row-pick { display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; cursor: pointer; }
 .row-pick input { margin: 0; width: 15px; height: 15px; cursor: pointer; }
 table.data tr.child .name { padding-left: 82px; }
+
+/* ---------- tooltips ---------- */
+.tooltip { position: fixed; z-index: 70; max-width: 320px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-pop); padding: 8px 11px; font-size: 12px; line-height: 1.5; pointer-events: none; }
+[data-tip] { cursor: help; }
+.metric[data-tip] .l, .kpi[data-tip] .label { text-decoration: underline dotted var(--border-strong); text-underline-offset: 3px; }
+th[data-tip] { text-decoration: underline dotted var(--border-strong); text-underline-offset: 3px; }

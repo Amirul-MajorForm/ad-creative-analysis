@@ -78,7 +78,7 @@ async function refresh() {
   if (!body) return;
   if (!data || data.market !== market) body.innerHTML = skeleton("Ranking ads…");
   try {
-    const q = period === "ytd" ? "period=ytd" : `days=${period}`;
+    const q = period === "ytd" || period === "month" ? `period=${period}` : `days=${period}`;
     const res = await api(`/api/home?market=${encodeURIComponent(market)}&${q}`);
     if (!$("#home-body")) return;
     if (res.status === "loading") {
@@ -106,7 +106,7 @@ function paintControls() {
       .join("")}</div>` : ""}
     <label class="sr-only" for="home-period">Period</label>
     <select id="home-period" class="select">
-      ${[["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["ytd", "Year to date"]].map(([v, l]) => `<option value="${v}" ${period === v ? "selected" : ""}>${l}</option>`).join("")}
+      ${[["7", "Last 7 days"], ["14", "Last 14 days"], ["30", "Last 30 days"], ["month", "This month"], ["90", "Last 90 days"], ["ytd", "Year to date"]].map(([v, l]) => `<option value="${v}" ${period === v ? "selected" : ""}>${l}</option>`).join("")}
     </select>`;
 }
 
