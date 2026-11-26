@@ -62,3 +62,41 @@ test("a single-market account is fetched straight in its market currency", async
   assert.equal(ads[0].currency, "MYR");
   assert.equal(ads[0].market, "MY");
 });
+
+test("several accounts load in one query and rows map back to their accounts", async () => {
+  const { fetchAccountsAds } = await import("../server/platforms.js");
+  const tmr = new TmrClient({ apiKey: "k", teamId: "t" });
+  const calls = [];
+  tmr.runQuery = async (body) => {
+    calls.push(body.accounts);
+    return [
+      { account_id: "111", ad_id: "a", campaign_name: "SG_Meta_X_Conversion_CPA_Sales", spend: 5, impressions: 10, account_currency: "SGD" },
+      { account_id: "222", ad_id: "b", campaign_name: "SG_Meta_X_Conversion_CPA_Sales", spend: 7, impressions: 10, account_currency: "SGD" },
+    ];
+  };
+  const map = await fetchAccountsAds(tmr, {
+    connectorId: "fads",
+    accounts: [{ id: "act_111", name: "Brand Singapore" }, { id: "act_222", name: "Brand SG" }],
+    dateRange: { startDate: "2026-01-01", endDate: "2026-01-31" },
+  });
+  assert.deepEqual(calls, [["fads_act_111", "fads_act_222"]]);
+  assert.equal(map.get("act_111")[0].adId, "a");
+  assert.equal(map.get("act_222")[0].adId, "b");
+  assert.equal(map.get("act_222")[0].accountName, "Brand SG");
+});
+
+test("a batch that times out is split in half", async () => {
+  const { fetchAccountsAds } = await import("../server/platforms.js");
+  const { TmrError } = await import("../server/tmr.js");
+  const tmr = new TmrClient({ apiKey: "k", teamId: "t" });
+  const sizes = [];
+  tmr.runQuery = async (body) => {
+    sizes.push(body.accounts.length);
+    if (body.accounts.length > 2) throw new TmrError("timeout", { status: 504 });
+    return body.accounts.map((a) => ({ advertiser_id: a.replace("ttads_", ""), ad_id: `ad-${a}`, campaign_name: "SG_TikTok_X_Awareness_CPM_Reach", spend: 1, impressions: 10 }));
+  };
+  const accounts = ["1", "2", "3", "4"].map((id) => ({ id, name: `Brand SG ${id}` }));
+  const map = await fetchAccountsAds(tmr, { connectorId: "ttads", accounts, dateRange: { startDate: "2026-01-01", endDate: "2026-01-31" } });
+  assert.deepEqual(sizes, [4, 2, 2]);
+  assert.equal([...map.values()].flat().length, 4);
+});

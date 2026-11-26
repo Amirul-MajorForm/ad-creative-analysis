@@ -1,7 +1,7 @@
 // Data access shared by the routes: clients, ads per account (cached), and
 // the homepage's top and bottom ads per market (built in the background).
 import { TmrClient } from "./tmr.js";
-import { fetchAccountAds } from "./platforms.js";
+import { fetchAccountsAds } from "./platforms.js";
 import { buildClients } from "./clients.js";
 import { getCached, setCached } from "./cache.js";
 import { GOALS, MARKET_CURRENCY, MIN_SPEND } from "./classify.js";
@@ -48,16 +48,72 @@ export async function getClient(id) {
 }
 
 // ---------- ads ----------
+// Accounts per TMR query. Bigger batches mean fewer queries (TMR allows 15 a
+// minute); a batch that times out is split in half automatically.
+const BATCH = Number(process.env.TMR_BATCH_ACCOUNTS) || 8;
+const adsKey = (account, range) => `ads:v3:${account.connectorId}:${account.id}:${range.startDate}:${range.endDate}`;
+
+// Loads ads for many accounts: cached ones straight away, the rest in
+// batches per platform. Calls onAccount(account, { ads, fetchedAt }) or
+// onAccount(account, { error }) as each account is ready, and onBatch(accounts)
+// before each TMR query.
+const inflight = new Map(); // adsKey -> Promise of { ads, fetchedAt } or { error }
+
+export async function getAccountsAds(accounts, range, { refresh = false, priority = "high", onAccount = () => {}, onBatch = () => {} } = {}) {
+  const todo = [];
+  const waiting = [];
+  for (const account of accounts) {
+    const key = adsKey(account, range);
+    // Another request is already fetching this account: wait for it.
+    if (inflight.has(key)) {
+      waiting.push(inflight.get(key).then((r) => onAccount(account, r)));
+      continue;
+    }
+    const cached = refresh ? null : await getCached(key);
+    if (cached) onAccount(account, { ads: cached.value, fetchedAt: cached.savedAt });
+    else todo.push(account);
+  }
+  const settle = new Map();
+  for (const a of todo) {
+    let resolve;
+    inflight.set(adsKey(a, range), new Promise((r) => (resolve = r)));
+    settle.set(a, (r) => {
+      inflight.delete(adsKey(a, range));
+      resolve(r);
+      onAccount(a, r);
+    });
+  }
+  const byPlatform = new Map();
+  for (const a of todo) {
+    if (!byPlatform.has(a.connectorId)) byPlatform.set(a.connectorId, []);
+    byPlatform.get(a.connectorId).push(a);
+  }
+  for (const [connectorId, list] of byPlatform) {
+    for (let i = 0; i < list.length; i += BATCH) {
+      const batch = list.slice(i, i + BATCH);
+      onBatch(batch);
+      try {
+        const map = DEMO
+          ? new Map(batch.map((a) => [String(a.id), demoAccountAds(a, range)]))
+          : await fetchAccountsAds(tmr, { connectorId, accounts: batch, dateRange: range, priority });
+        for (const account of batch) {
+          const entry = await setCached(adsKey(account, range), map.get(String(account.id)) || []);
+          settle.get(account)({ ads: entry.value, fetchedAt: entry.savedAt });
+        }
+      } catch (err) {
+        for (const account of batch) settle.get(account)({ error: err.message });
+      }
+    }
+  }
+  await Promise.all(waiting);
+}
+
 // Returns { ads, fetchedAt } for one account and date range.
-export async function getAccountAds(account, range, { refresh = false, priority = "high" } = {}) {
-  const key = `ads:v3:${account.connectorId}:${account.id}:${range.startDate}:${range.endDate}`;
-  const cached = refresh ? null : await getCached(key);
-  if (cached) return { ads: cached.value, fetchedAt: cached.savedAt };
-  const ads = DEMO
-    ? demoAccountAds(account, range)
-    : await fetchAccountAds(tmr, { connectorId: account.connectorId, account, dateRange: range, priority });
-  const entry = await setCached(key, ads);
-  return { ads, fetchedAt: entry.savedAt };
+export async function getAccountAds(account, range, opts = {}) {
+  let out = null;
+  await getAccountsAds([account], range, { ...opts, onAccount: (_a, r) => (out = r) });
+  if (out?.error) throw new Error(out.error);
+  return out;
 }
 
 // ---------- homepage: top and bottom ads per market ----------
@@ -130,15 +186,14 @@ async function buildHome(market, range, key, job) {
     );
     job.total = accounts.length;
     const all = [];
-    for (const account of accounts) {
-      try {
-        const { ads } = await getAccountAds(account, range, { priority: "low" });
-        all.push(...ads.map((a) => ({ ...a, clientName: account.clientName, clientId: account.clientId })));
-      } catch (err) {
-        console.warn(`home ${account.name}: ${err.message}`);
-      }
-      job.done++;
-    }
+    await getAccountsAds(accounts, range, {
+      priority: "low",
+      onAccount: (account, r) => {
+        if (r.error) console.warn(`home ${account.name}: ${r.error}`);
+        else all.push(...r.ads.map((a) => ({ ...a, clientName: account.clientName, clientId: account.clientId })));
+        job.done++;
+      },
+    });
     const ranked = rankAds(all, market);
     await setCached(key, { ...ranked, accounts: accounts.length });
   } catch (err) {

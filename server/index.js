@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sumAds } from "./platforms.js";
 import { GOALS } from "./classify.js";
-import { DEMO, getClients, getClient, getAccountAds, getHome, knownMarkets, today, daysAgo, minSpendFor } from "./data.js";
+import { DEMO, getClients, getClient, getAccountAds, getAccountsAds, getHome, knownMarkets, today, daysAgo, minSpendFor } from "./data.js";
 import { createStore, newId } from "./store.js";
 import { computeResults } from "./experiments.js";
 import { analyzeCreatives, analyzeTest, claudeConfigured } from "./analysis.js";
@@ -129,18 +129,21 @@ app.get("/api/ads", wrap(async (req, res) => {
   res.on("close", () => (aborted = true));
 
   send({ type: "start", total: client.accounts.length, range });
-  for (const account of client.accounts) {
-    if (aborted) break;
-    try {
-      send({ type: "progress", account: account.name, platform: account.connectorId });
-      const { ads, fetchedAt } = await getAccountAds(account, range, { refresh: !!req.query.refresh });
-      remember(ads, account, range);
-      send({ type: "ads", account: account.name, accountId: account.id, platform: account.connectorId, fetchedAt, ads });
-    } catch (err) {
-      console.error(`ads ${account.connectorId}:${account.id}:`, err.message);
-      send({ type: "error", account: account.name, platform: account.connectorId, error: err.message });
-    }
-  }
+  await getAccountsAds(client.accounts, range, {
+    refresh: !!req.query.refresh,
+    onBatch: (batch) => {
+      if (!aborted) send({ type: "progress", account: batch.length > 1 ? `${batch[0].name} and ${batch.length - 1} more` : batch[0].name, platform: batch[0].connectorId });
+    },
+    onAccount: (account, r) => {
+      if (r.error) {
+        console.error(`ads ${account.connectorId}:${account.id}:`, r.error);
+        if (!aborted) send({ type: "error", account: account.name, platform: account.connectorId, error: r.error });
+        return;
+      }
+      remember(r.ads, account, range);
+      if (!aborted) send({ type: "ads", account: account.name, accountId: account.id, platform: account.connectorId, fetchedAt: r.fetchedAt, ads: r.ads });
+    },
+  });
   send({ type: "done" });
   res.end();
 }));

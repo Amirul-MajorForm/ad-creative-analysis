@@ -29,6 +29,7 @@ export const PLATFORMS = {
       "ad_preview_shareable_link",
       "ad_creative_video_url",
       "account_currency",
+      "account_id",
     ],
     metrics: [
       "spend",
@@ -60,6 +61,7 @@ export const PLATFORMS = {
         videoUrl: r.ad_creative_video_permalink_url || null,
         playableVideoUrl: r.ad_creative_video_url || null,
         nativeCurrency: r.account_currency || null,
+        sourceAccountId: r.account_id ? (String(r.account_id).startsWith("act_") ? String(r.account_id) : `act_${r.account_id}`) : null,
         previewUrl: r.ad_preview_shareable_link || null,
         headline: r.ad_creative_title || "",
         body: r.ad_creative_body || "",
@@ -93,6 +95,7 @@ export const PLATFORMS = {
       "ad_text",
       "ad_landing_page_url",
       "advertiser_currency",
+      "advertiser_id",
     ],
     metrics: [
       "spend",
@@ -120,6 +123,7 @@ export const PLATFORMS = {
         videoUrl: r.video_preview_url || null,
         playableVideoUrl: r.video_preview_url || null,
         nativeCurrency: r.advertiser_currency || null,
+        sourceAccountId: r.advertiser_id ? String(r.advertiser_id) : null,
         previewUrl: r.video_preview_url || null,
         videoDuration: num(r.video_duration) || null,
         headline: "",
@@ -212,12 +216,16 @@ export function sumAds(ads) {
   return withRatios(out);
 }
 
-// Runs one ads query for an account, optionally converting money to `currency`.
-async function queryAccount(tmr, connectorId, account, dateRange, priority, currency) {
+const isTimeout = (err) => err.status === 504 || err.code === "UPSTREAM_JOB_TIMEOUT";
+
+// One ads query for several accounts of one platform, optionally converting
+// money to `currency`. On a timeout, splits the accounts in half and retries;
+// a single account splits its date range instead.
+async function queryAccounts(tmr, connectorId, accounts, dateRange, priority, currency) {
   const platform = PLATFORMS[connectorId];
   const body = {
     // The data endpoint expects connector-prefixed account IDs.
-    accounts: [`${connectorId}_${account.id}`],
+    accounts: accounts.map((a) => `${connectorId}_${a.id}`),
     dimensions: platform.dimensions,
     metrics: platform.metrics,
     filters: [{ fieldId: "impressions", operator: "greaterThan", value: "0" }],
@@ -227,58 +235,104 @@ async function queryAccount(tmr, connectorId, account, dateRange, priority, curr
   // Include paused and finished ads, not just active ones.
   if (connectorId === "fads") body.connectorReportOptions = { fads: { includeAllItems: true } };
 
+  const run = async (b) => {
+    if (accounts.length > 1) return [await tmr.runQuery({ ...b, dateRange }, { priority })];
+    return tmr.runQuerySplitting(b, dateRange, { priority });
+  };
   let rowSets;
   try {
-    rowSets = await tmr.runQuerySplitting(body, dateRange, { priority });
-  } catch (err) {
-    // Fallback: if the API wants connector-prefixed field IDs, retry once
-    // with them. mergeRows strips the prefix again.
-    if (err.code !== "VALIDATION_FAILED") throw err;
-    const pre = (ids) => ids.map((id) => `${connectorId}_${id}`);
-    rowSets = await tmr.runQuerySplitting(
-      {
+    try {
+      rowSets = await run(body);
+    } catch (err) {
+      // Fallback: if the API wants connector-prefixed field IDs, retry once
+      // with them. mergeRows strips the prefix again.
+      if (err.code !== "VALIDATION_FAILED") throw err;
+      const pre = (ids) => ids.map((id) => `${connectorId}_${id}`);
+      rowSets = await run({
         ...body,
         dimensions: pre(body.dimensions),
         metrics: pre(body.metrics),
         filters: [{ ...body.filters[0], fieldId: `${connectorId}_impressions` }],
         sort: [{ ...body.sort[0], fieldId: `${connectorId}_spend` }],
-      },
-      dateRange,
-      { priority }
-    );
+      });
+    }
+  } catch (err) {
+    if (!isTimeout(err) || accounts.length < 2) throw err;
+    const mid = Math.ceil(accounts.length / 2);
+    const left = await queryAccounts(tmr, connectorId, accounts.slice(0, mid), dateRange, priority, currency);
+    const right = await queryAccounts(tmr, connectorId, accounts.slice(mid), dateRange, priority, currency);
+    return [...left, ...right];
   }
-  return mergeRows(rowSets, connectorId).map((row) => platform.normalize(row));
+  const only = accounts.length === 1 ? accounts[0].id : null;
+  return mergeRows(rowSets, connectorId).map((row) => {
+    const n = platform.normalize(row);
+    return { ...n, sourceAccountId: n.sourceAccountId || only };
+  });
 }
 
-// Fetch every ad that delivered in the date range for one account, with
-// money in each ad's market currency (MY ads in MYR, SG ads in SGD), even
-// when the account bills in another currency. TMR_CURRENCY forces one
-// currency for everything instead.
-export async function fetchAccountAds(tmr, { connectorId, account, dateRange, priority = "high" }) {
-  if (!PLATFORMS[connectorId]) throw new Error(`Unsupported connector: ${connectorId}`);
-  const forced = process.env.TMR_CURRENCY || null;
-  const nameMarkets = marketsIn(account.name);
-  const base = forced || (nameMarkets.length === 1 ? MARKET_CURRENCY[nameMarkets[0]] || null : null);
+// The currency an account is fetched in: TMR_CURRENCY if forced, else the
+// local currency of the one market in its name, else its own currency.
+function baseCurrency(account) {
+  if (process.env.TMR_CURRENCY) return process.env.TMR_CURRENCY;
+  const m = marketsIn(account.name);
+  return m.length === 1 ? MARKET_CURRENCY[m[0]] || null : null;
+}
 
-  const rows = await queryAccount(tmr, connectorId, account, dateRange, priority, base);
-  const ads = rows.map((n) => toAd(connectorId, account, { ...n, currency: base || n.nativeCurrency || null }));
-  if (forced) return ads;
+// Fetch every ad that delivered in the date range for several accounts of
+// one platform, batched into as few queries as possible. Money ends up in
+// each ad's market currency (MY ads in MYR, SG ads in SGD) even when the
+// account bills in another currency. Returns Map(accountId -> ads).
+export async function fetchAccountsAds(tmr, { connectorId, accounts, dateRange, priority = "high" }) {
+  if (!PLATFORMS[connectorId]) throw new Error(`Unsupported connector: ${connectorId}`);
+  const byId = new Map(accounts.map((a) => [String(a.id), a]));
+  const result = new Map(accounts.map((a) => [String(a.id), []]));
+
+  // Accounts fetched in the same currency go in one query.
+  const groups = new Map();
+  for (const a of accounts) {
+    const cur = baseCurrency(a);
+    if (!groups.has(cur)) groups.set(cur, []);
+    groups.get(cur).push(a);
+  }
+  for (const [cur, accts] of groups) {
+    const rows = await queryAccounts(tmr, connectorId, accts, dateRange, priority, cur);
+    for (const n of rows) {
+      const account = byId.get(String(n.sourceAccountId));
+      if (!account) continue;
+      result.get(String(account.id)).push(toAd(connectorId, account, { ...n, currency: cur || n.nativeCurrency || null }));
+    }
+  }
+  if (process.env.TMR_CURRENCY) return result;
 
   // Ads whose market currency differs from what we fetched in (e.g. MY
   // campaigns in an SGD-billed regional account): fetch again converted.
-  const needed = new Set(
-    ads.map((a) => MARKET_CURRENCY[a.market]).filter((c, i) => c && c !== ads[i].currency)
-  );
-  for (const cur of needed) {
-    const converted = new Map((await queryAccount(tmr, connectorId, account, dateRange, priority, cur)).map((n) => [n.adId, n]));
-    ads.forEach((a, i) => {
-      if (MARKET_CURRENCY[a.market] !== cur || a.currency === cur) return;
-      const c = converted.get(a.adId);
-      if (!c) return;
-      ads[i] = withRatios({ ...a, spend: c.spend, conversionValue: c.conversionValue, currency: cur });
-    });
+  const needed = new Map(); // currency -> Set(accountId)
+  for (const [id, ads] of result) {
+    for (const ad of ads) {
+      const want = MARKET_CURRENCY[ad.market];
+      if (!want || want === ad.currency) continue;
+      if (!needed.has(want)) needed.set(want, new Set());
+      needed.get(want).add(id);
+    }
   }
-  return ads;
+  for (const [cur, ids] of needed) {
+    const accts = [...ids].map((id) => byId.get(id));
+    const converted = new Map((await queryAccounts(tmr, connectorId, accts, dateRange, priority, cur)).map((n) => [n.adId, n]));
+    for (const id of ids) {
+      result.set(id, result.get(id).map((ad) => {
+        if (MARKET_CURRENCY[ad.market] !== cur || ad.currency === cur) return ad;
+        const c = converted.get(ad.adId);
+        return c ? withRatios({ ...ad, spend: c.spend, conversionValue: c.conversionValue, currency: cur }) : ad;
+      }));
+    }
+  }
+  return result;
+}
+
+// One account (kept for callers and tests that need a single account).
+export async function fetchAccountAds(tmr, { connectorId, account, dateRange, priority = "high" }) {
+  const map = await fetchAccountsAds(tmr, { connectorId, accounts: [account], dateRange, priority });
+  return map.get(String(account.id)) || [];
 }
 
 export function toAd(connectorId, account, normalized) {

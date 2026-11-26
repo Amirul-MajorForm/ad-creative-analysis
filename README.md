@@ -139,7 +139,7 @@ browser (public/js)  ──>  Express server (server/)  ──>  Two Minute Repo
 | `server/store.js` | Saves tests and reports in Postgres or a JSON file. |
 | `public/js/*` | The app, as plain ES modules with no build step. |
 
-Each client loads one query per ad account, so a client with 20 accounts takes about 90 seconds the first time; after that it's cached for 12 hours (`CACHE_TTL_HOURS`). Use the refresh button to force a fresh pull.
+A client's accounts are fetched in batches of up to 8 per query (`TMR_BATCH_ACCOUNTS`), so OATSIDE's 30 accounts take about 4 to 6 queries rather than 30. A batch that times out is split in half automatically. After that the data is cached for 12 hours (`CACHE_TTL_HOURS`); use the refresh button to force a fresh pull.
 
 ### Field mapping
 

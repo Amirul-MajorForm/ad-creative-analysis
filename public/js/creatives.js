@@ -281,7 +281,9 @@ export function paint({ keepFocus } = {}) {
 
   // Markets and platforms that have data.
   const allAds = entry.ads;
-  const markets = [...new Set(allAds.map((a) => a.market))].sort((a, b) => (a === "REG") - (b === "REG") || a.localeCompare(b));
+  // Until ads arrive, offer the markets named in the client's account names.
+  const marketSource = allAds.length ? allAds.map((a) => a.market) : client.accounts.flatMap((a) => a.markets);
+  const markets = [...new Set(marketSource)].sort((a, b) => (a === "REG") - (b === "REG") || (a === "OTHER") - (b === "OTHER") || a.localeCompare(b));
   if (allAds.length && ui.market !== "ALL" && !markets.includes(ui.market)) {
     // Default to the market with the most spend.
     const spendBy = {};
@@ -359,7 +361,7 @@ export function paint({ keepFocus } = {}) {
 
   if (!allAds.length && entry.loading) {
     root.innerHTML = `
-      <p class="progress-line">Loading ${esc(entry.current || "ad accounts")} (${entry.done} of ${entry.total}). Two Minute Reports allows about 14 queries a minute, so the first load can take a while. After that it's cached.</p>
+      <p class="progress-line">Loading ${esc(client.name)}: ${entry.done} of ${entry.total} ad accounts done${entry.current ? `, now ${esc(entry.current)}` : ""}. Accounts are fetched in batches; ads appear here as soon as the first ones arrive, and later visits load from cache.</p>
       <div class="kpis">${'<div class="skel skel-kpi"></div>'.repeat(6)}</div>
       <div class="gallery">${'<div class="skel skel-tile"></div>'.repeat(8)}</div>`;
     return;
