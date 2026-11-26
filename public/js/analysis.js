@@ -113,7 +113,7 @@ function paint() {
   const aside = $("#drawer-root .drawer");
   if (!aside || !drawer) return;
   const { tab, client } = drawer;
-  const enabled = state.config.claudeEnabled;
+  const enabled = state.config.claudeEnabled || !!client?.demo;
   aside.innerHTML = `
     <div class="dlg-head">
       <div><h2 id="drawer-title" style="font-size:18px">${tab === "test" ? "Read this test" : "Claude analysis"}</h2>

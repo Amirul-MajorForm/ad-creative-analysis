@@ -171,7 +171,7 @@ export function renderRoast(res) {
     .map(esc)
     .join(" · ");
   const body = res.mode === "compare" ? compare(res, res.creatives, ctx) : res.items.map((it, i) => single(it, res.creatives[i], ctx)).join("");
-  return `<div class="roast">${ctxLine ? `<p class="note">${ctxLine}</p>` : ""}${body}</div>`;
+  return `<div class="roast">${res.sample ? `<p class="note"><span class="pill pill-neutral">Sample</span> ${esc(res.note || "Sample analysis for the demo brand.")}</p>` : ""}${ctxLine ? `<p class="note">${ctxLine}</p>` : ""}${body}</div>`;
 }
 
 export { icon };

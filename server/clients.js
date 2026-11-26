@@ -90,6 +90,7 @@ export async function buildClients(accounts, tmrClients = [], { demo = false, de
     return {
       id,
       name: g.name,
+      ...(demo ? { demo: true } : {}),
       accent,
       accounts: accts.map((a) => ({ id: a.id, name: a.name, connectorId: a.connectorId, markets: marketsIn(a.name) })),
     };

@@ -147,7 +147,7 @@ function detail(t, r) {
         <span class="note">${fmt.date(t.startDate)} – ${fmt.date(t.endDate)} · goal metric ${GOAL_LABEL[goal]}</span>
       </div>
       <div class="controls">
-        <button type="button" class="btn" data-ask-claude ${state.config.claudeEnabled ? "" : "disabled title=\"Set ANTHROPIC_API_KEY to turn this on\""}>${icon.sparkle(15)} Ask Claude to read this test</button>
+        <button type="button" class="btn" data-ask-claude ${state.config.claudeEnabled || client.demo ? "" : "disabled title=\"Set ANTHROPIC_API_KEY to turn this on\""}>${icon.sparkle(15)} Ask Claude to read this test</button>
         ${t.status === "ended" ? '<button type="button" class="btn" data-reopen-test>Reopen</button>' : '<button type="button" class="btn" data-end-test>End test</button>'}
         <button type="button" class="btn btn-icon" data-refresh-test aria-label="Refresh results" title="Refresh results">${icon.refresh()}</button>
         <button type="button" class="btn" data-delete-test>Delete</button>

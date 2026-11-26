@@ -9,6 +9,7 @@ import { createStore, newId } from "./store.js";
 import { computeResults } from "./experiments.js";
 import { analyzeCreatives, analyzeTest, claudeConfigured } from "./analysis.js";
 import { runRoast, OBJECTIVES } from "./roast.js";
+import { cannedRoast, cannedStrategy, cannedTestRead } from "./canned.js";
 import { startJob, getJob, cancelJob, publicJob, listJobs } from "./jobs.js";
 import { saveUpload, framesFromUpload, ffmpegWorks, makeDemoVideo } from "./media.js";
 
@@ -98,7 +99,8 @@ const wrap = (fn) => (req, res) =>
 app.get("/api/config", wrap(async (_req, res) => {
   res.json({
     demo: DEMO,
-    claudeEnabled: claudeConfigured(),
+    // Demo data always has pre-written results, even with no Claude key.
+    claudeEnabled: claudeConfigured() || DEMO,
     currency: CURRENCY,
     storage: store.kind,
     today: today(),
@@ -318,12 +320,17 @@ const needClaude = (res) => {
   res.status(400).json({ error: "Set ANTHROPIC_API_KEY to turn on Claude analysis" });
   return true;
 };
+// Demo clients get pre-written results (no Claude calls) unless
+// DEMO_LIVE_CLAUDE=1 asks for live Claude on demo data.
+const useCanned = (client) => !!client?.demo && !(process.env.DEMO_LIVE_CLAUDE === "1" && claudeConfigured());
 const marketOf = (m) => (typeof m === "string" && /^[A-Z]{2,5}$/.test(m) ? m : null);
 const resolveGroup = (keys) => (Array.isArray(keys) ? keys.map((k) => adIndex.get(String(k))).filter(Boolean) : []);
 
 // Body: { clientId, creatives: [[adKey, ...], ...], notes?, market? }
 app.post("/api/analyze", wrap(async (req, res) => {
-  if (needClaude(res)) return;
+  const client = await getClient(String(req.body?.clientId || ""));
+  const canned = useCanned(client);
+  if (!canned && needClaude(res)) return;
   const market = marketOf(req.body?.market);
   const groups = Array.isArray(req.body?.creatives) ? req.body.creatives.slice(0, 60) : [];
   const creatives = groups
@@ -338,7 +345,6 @@ app.post("/api/analyze", wrap(async (req, res) => {
     .sort((a, b) => b.spend - a.spend);
   if (!creatives.length) return res.status(400).json({ error: "No loaded creatives selected. Reload the ads and try again." });
   const notes = typeof req.body.notes === "string" ? req.body.notes.slice(0, 4000) : "";
-  const client = await getClient(String(req.body.clientId || ""));
   const title = `${client?.name || "Creatives"}${market ? ` ${market}` : ""}: ${creatives.length} creatives`;
   const job = startJob({
     kind: "strategy",
@@ -346,7 +352,9 @@ app.post("/api/analyze", wrap(async (req, res) => {
     market,
     title,
     run: async (j) => {
-      const meta = await analyzeCreatives(creatives, { notes, market, signal: j.controller.signal, onText: (t) => j.append(t) });
+      const meta = canned
+        ? await cannedStrategy(creatives, { market, notes }, j)
+        : await analyzeCreatives(creatives, { notes, market, signal: j.controller.signal, onText: (t) => j.append(t) });
       j.model = meta.model;
     },
     onDone: async (j) => {
@@ -362,9 +370,10 @@ app.post("/api/analyze", wrap(async (req, res) => {
 }));
 
 app.post("/api/tests/:id/analyze", wrap(async (req, res) => {
-  if (needClaude(res)) return;
   const test = await store.get("tests", req.params.id);
   if (!test) return res.status(404).json({ error: "Test not found" });
+  const canned = useCanned(await getClient(test.clientId));
+  if (!canned && needClaude(res)) return;
   const { results } = await testResults(test);
   const variantAds = results.variants.filter((v) => v.total).map((v) => ({ ...v.total, variantLabel: v.label, goal: results.goal }));
   if (variantAds.length < 2) return res.status(400).json({ error: "Not enough data in the test dates yet" });
@@ -375,7 +384,7 @@ app.post("/api/tests/:id/analyze", wrap(async (req, res) => {
     clientId: test.clientId,
     title,
     run: async (j) => {
-      const meta = await analyzeTest(test, results, variantAds, { notes, signal: j.controller.signal, onText: (t) => j.append(t) });
+      const meta = canned ? await cannedTestRead(test, results, variantAds, j) : await analyzeTest(test, results, variantAds, { notes, signal: j.controller.signal, onText: (t) => j.append(t) });
       j.model = meta.model;
     },
     onDone: async (j) => {
@@ -388,7 +397,9 @@ app.post("/api/tests/:id/analyze", wrap(async (req, res) => {
 
 // ROAST. Body: { clientId, market?, creatives: [{ adKeys: [...], uploadId? }], objective, audience, brand, focus }
 app.post("/api/roast", wrap(async (req, res) => {
-  if (needClaude(res)) return;
+  const roastClient = await getClient(String(req.body?.clientId || ""));
+  const canned = useCanned(roastClient);
+  if (!canned && needClaude(res)) return;
   const list = Array.isArray(req.body?.creatives) ? req.body.creatives.slice(0, 5) : [];
   const creatives = list
     .map((c) => {
@@ -419,7 +430,7 @@ app.post("/api/roast", wrap(async (req, res) => {
     clientId: client?.id || "",
     market,
     title,
-    run: (j) => runRoast(creatives, ctx, j),
+    run: (j) => (canned ? cannedRoast(creatives, ctx, j) : runRoast(creatives, ctx, j)),
     onDone: async (j) => {
       const r = await saveReport({ clientId: j.clientId, kind: "roast", market, title, roast: j.result, creativeKeys: creatives.map((c) => c._key) });
       j.reportId = r.id;
@@ -478,7 +489,8 @@ app.delete("/api/reports/:id", wrap(async (req, res) => {
 app.listen(PORT, () => {
   console.log(`MajorCanvas on http://localhost:${PORT}${DEMO ? " (demo data: set TMR_API_KEY for live data)" : ""}`);
   console.log(`Saved tests and reports: ${store.kind === "postgres" ? "Postgres" : "JSON file"}`);
-  if (!claudeConfigured()) console.log("Claude analysis is off: set ANTHROPIC_API_KEY to turn it on");
+  if (DEMO) console.log("Demo mode: Claude features show pre-written sample results; no Claude or TMR calls are made");
+  else if (!claudeConfigured()) console.log("Claude analysis is off: set ANTHROPIC_API_KEY to turn it on");
   if (process.env.RAILWAY_ENVIRONMENT_NAME && !process.env.DASHBOARD_PASSWORD) {
     console.warn("WARNING: running on Railway without DASHBOARD_PASSWORD. Anyone with the URL can see ad data and run Claude analyses.");
   }

@@ -112,9 +112,10 @@ export async function ffmpegWorks() {
   return !err;
 }
 
-// Demo mode: a 12-second sample clip so video playback and frames can be tried.
+// Demo: a 12-second sample clip in the demo brand's colours (a moving
+// gradient), so video playback and frame extraction can be shown.
 export async function makeDemoVideo() {
-  const file = path.join(TMP, "demo-sample.mp4");
+  const file = path.join(TMP, "demo-sample-v2.mp4");
   try {
     await fs.access(file);
     return file;
@@ -122,15 +123,13 @@ export async function makeDemoVideo() {
     /* create it */
   }
   await fs.mkdir(TMP, { recursive: true });
-  const { err } = await run([
-    "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=540x960:rate=24:duration=12",
-    "-vf", "drawtext=text='MajorCanvas demo %{pts\\:hms}':x=40:y=60:fontsize=36:fontcolor=white:box=1:boxcolor=black@0.5",
-    "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-y", file,
-  ], { timeout: 60000 });
-  if (err) {
-    // drawtext needs fonts; fall back to the plain test pattern.
-    const r2 = await run(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=540x960:rate=24:duration=12", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-y", file], { timeout: 60000 });
-    if (r2.err) return null;
-  }
-  return file;
+  const common = ["-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-movflags", "+faststart", "-t", "12", "-y", file];
+  const gradient = await run([
+    "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+    "-i", "gradients=s=540x960:r=24:c0=0x6a994e:c1=0xe9c46a:c2=0x2a9d8f:c3=0xf4f1ea:nb_colors=4:speed=0.015:type=radial",
+    ...common,
+  ], { timeout: 90000 });
+  if (!gradient.err) return file;
+  const fallback = await run(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=540x960:rate=24:duration=12", ...common], { timeout: 90000 });
+  return fallback.err ? null : file;
 }

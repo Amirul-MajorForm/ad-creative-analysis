@@ -346,7 +346,7 @@ export function paint({ keepFocus } = {}) {
   const title = `${client.name}${mk ? ` ${mk === "REG" ? "· Regional" : mk === "OTHER" ? "· Other" : mk}` : " · All markets"}`;
   topbar({
     title,
-    sub: client.demo ? "Creative performance · sample data, not a real client" : "Creative performance",
+    sub: client.demo ? "Creative performance · sample data" : "Creative performance",
     controls: `
       ${markets.length ? `<span class="label" aria-hidden="true">Market</span><div class="seg" role="group" aria-label="Market">
         ${markets.map((m) => `<button type="button" data-set="market=${m}" aria-pressed="${ui.market === m}" title="${esc(MARKET_NAMES[m] || m)}">${m === "REG" ? "Regional" : m === "OTHER" ? "Other" : m}</button>`).join("")}
